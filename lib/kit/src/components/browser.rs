@@ -109,9 +109,9 @@
 //! on [`BrowserView::page`]) and says when the page should have keyboard focus
 //! ([`Document::web_focus`](stencil_webview::WebDocument::web_focus)). The page
 //! taking focus itself (a click into it, which the native view keeps from
-//! the document) bubbles from the page area as a `Native` event
-//! ([`WebEvent::Focus`]), where an app with several views makes that one the
-//! active one.
+//! the document) ends the shown tab's address edit without navigating and
+//! bubbles from the page area as a `Native` event ([`WebEvent::Focus`]),
+//! where an app with several views makes that one the active one.
 //!
 //! ```ignore
 //! let web = BrowserView::mount(&mut app.ui, panel, Tabs::new(Page::new(url)));
@@ -2748,8 +2748,17 @@ fn reported(doc: &mut Document, root: NodeId, key: u64, ev: &Event) {
 		return;
 	};
 	match event {
-		// The host sees it bubble (see the module docs).
-		WebEvent::Focus(_) => {},
+		WebEvent::Focus(focused) => {
+			// A native click never blurs the document's field. Leave it
+			// before the host syncs keyboard focus back to the address bar.
+			if *focused
+				&& let Some(view) = view_ref(doc, root)
+				&& view.page() == ev.current
+				&& doc.focused() == Some(view.field)
+			{
+				leave(doc, root, false);
+			}
+		},
 		WebEvent::NewWindow(url) => new_window(doc, root, key, url),
 		WebEvent::Inspector(inspector) => {
 			doc.emit(root, BrowserAction::Inspector(inspector.clone()));
@@ -3190,6 +3199,32 @@ mod tests {
 		key(&mut app, Key::Escape);
 		assert_eq!(app.ui.input_value(field), "https://a.dev/");
 		assert_ne!(app.ui.focused(), Some(field));
+	}
+
+	#[test]
+	fn clicking_the_shown_page_leaves_the_address_without_navigating() {
+		let mut app = app("https://a.dev/");
+		let background = the_view(&app).page();
+		edit(&mut app, |ui, view| view.edit(ui, TabEdit::New));
+		edit(&mut app, |ui, view| view.navigate(ui, "https://b.dev/"));
+		let page = the_view(&app).page();
+		let field = field(&app);
+		edit(&mut app, |ui, view| view.focus_address(ui));
+		input(&mut app, stencil_ui::InputEvent::Text(String::from("rust")));
+		answer(&mut app, "rust", &["rust language"]);
+
+		stencil_webview::deliver(&mut app.ui, page, WebEvent::Focus(false));
+		stencil_webview::deliver(&mut app.ui, background, WebEvent::Focus(true));
+		assert_eq!(app.ui.focused(), Some(field));
+		assert_eq!(app.ui.input_value(field), "rust");
+		assert_eq!(listed(&app), ["rust language"]);
+
+		stencil_webview::deliver(&mut app.ui, page, WebEvent::Focus(true));
+		assert_ne!(app.ui.focused(), Some(field));
+		assert_eq!(app.ui.input_value(field), "https://b.dev/");
+		assert_eq!(the_view(&app).tabs().shown().url, "https://b.dev/");
+		answer(&mut app, "rust", &["rust book"]);
+		assert!(listed(&app).is_empty());
 	}
 
 	#[test]
