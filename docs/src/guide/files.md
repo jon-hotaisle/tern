@@ -8,6 +8,9 @@ keyboard there. It follows the block you work in; **Files: Pin folder /
 Follow block** keeps it on one folder, and **Files: Open folder…** picks one.
 **Files: Filter…** narrows the tree by name.
 
+Use the sidebar button on the left of the tab bar to hide or reopen Files.
+The Files, Changes and Branches & Tags buttons switch views without closing the pane.
+
 Drag the pane's edge to resize it, or double-click the edge to reset it.
 Each tab remembers its own width, even when two tabs show the same folder.
 
