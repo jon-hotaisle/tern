@@ -107,11 +107,10 @@
 //! Policy stays with the app: it hides the page where it must not show at all
 //! ([`Document::set_web_hidden`](stencil_webview::WebDocument::set_web_hidden)
 //! on [`BrowserView::page`]) and says when the page should have keyboard focus
-//! ([`Document::web_focus`](stencil_webview::WebDocument::web_focus)). The page
-//! taking focus itself (a click into it, which the native view keeps from
-//! the document) ends the shown tab's address edit without navigating and
-//! bubbles from the page area as a `Native` event ([`WebEvent::Focus`]),
-//! where an app with several views makes that one the active one.
+//! ([`Document::web_focus`](stencil_webview::WebDocument::web_focus)). A press
+//! that focuses the shown page ends its address edit without navigating and
+//! bubbles from the page area as a `Native` event ([`WebEvent::PointerFocus`]).
+//! A page taking focus without a press hands it back to the address field.
 //!
 //! ```ignore
 //! let web = BrowserView::mount(&mut app.ui, panel, Tabs::new(Page::new(url)));
@@ -356,6 +355,7 @@ impl Page {
 			WebEvent::SecurityKey => self.security_key = true,
 			WebEvent::MediaBlocked(hint) => self.media_hint = Some(hint.clone()),
 			WebEvent::Focus(_)
+			| WebEvent::PointerFocus
 			| WebEvent::NewWindow(_)
 			| WebEvent::Snapshot { .. }
 			| WebEvent::SnapshotFailed
@@ -2748,17 +2748,20 @@ fn reported(doc: &mut Document, root: NodeId, key: u64, ev: &Event) {
 		return;
 	};
 	match event {
-		WebEvent::Focus(focused) => {
-			// A native click never blurs the document's field. Leave it
-			// before the host syncs keyboard focus back to the address bar.
-			if *focused
-				&& let Some(view) = view_ref(doc, root)
-				&& view.page() == ev.current
+		WebEvent::PointerFocus | WebEvent::Focus(true) => {
+			if let Some(view) = view_ref(doc, root)
 				&& doc.focused() == Some(view.field)
 			{
-				leave(doc, root, false);
+				// A native press never blurs the document's field. Autofocus
+				// or a late reply to a focus request must not discard its edit.
+				if matches!(event, WebEvent::PointerFocus) && view.page() == ev.current {
+					leave(doc, root, false);
+				} else {
+					doc.web_focus(ev.current, false);
+				}
 			}
 		},
+		WebEvent::Focus(false) => {},
 		WebEvent::NewWindow(url) => new_window(doc, root, key, url),
 		WebEvent::Inspector(inspector) => {
 			doc.emit(root, BrowserAction::Inspector(inspector.clone()));
@@ -3214,12 +3217,17 @@ mod tests {
 		answer(&mut app, "rust", &["rust language"]);
 
 		stencil_webview::deliver(&mut app.ui, page, WebEvent::Focus(false));
-		stencil_webview::deliver(&mut app.ui, background, WebEvent::Focus(true));
+		stencil_webview::deliver(&mut app.ui, background, WebEvent::PointerFocus);
+		// A page still loading can focus its own input without a press.
+		stencil_webview::deliver(&mut app.ui, page, WebEvent::Progress(0.5));
+		stencil_webview::deliver(&mut app.ui, page, WebEvent::Focus(true));
+		assert_eq!(app.ui.take_web_requests(page).focus, Some(false));
 		assert_eq!(app.ui.focused(), Some(field));
 		assert_eq!(app.ui.input_value(field), "rust");
 		assert_eq!(listed(&app), ["rust language"]);
 
-		stencil_webview::deliver(&mut app.ui, page, WebEvent::Focus(true));
+		stencil_webview::deliver(&mut app.ui, page, WebEvent::PointerFocus);
+		assert!(app.ui.web_slot(page).expect("its web view").focused);
 		assert_ne!(app.ui.focused(), Some(field));
 		assert_eq!(app.ui.input_value(field), "https://b.dev/");
 		assert_eq!(the_view(&app).tabs().shown().url, "https://b.dev/");

@@ -816,7 +816,12 @@ impl PageState {
 				if let Some(web) = self.web() {
 					web.set_focused(focused);
 				}
-				report(&self.shared, self.id, WebViewEvent::Focus(focused));
+				let event = if focused && self.buttons.get() != 0 {
+					WebViewEvent::PointerFocus
+				} else {
+					WebViewEvent::Focus(focused)
+				};
+				report(&self.shared, self.id, event);
 				Some(0)
 			},
 			_ => None,

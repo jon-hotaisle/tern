@@ -2625,19 +2625,12 @@ fn browser_page(app: &Tern) -> (u64, stencil_ui::NodeId) {
 	(block, page.expect("its page"))
 }
 
-/// The host reports that `page` took the keyboard.
-#[cfg(all(desktop, unix))]
-fn page_focused(app: &mut Tern, page: stencil_ui::NodeId) {
-	let focus = stencil_webview::WebEvent::Focus(true);
-	assert!(stencil_webview::deliver(&mut app.ui, page, focus));
-	app.drain_deferred();
-}
-
 /// A ⌘-click on a path a remote host has not answered about yet opens nothing
 /// once the user did something else.
 #[cfg(all(desktop, unix))]
 #[test]
 fn a_waiting_path_click_ends_at_the_next_press_or_key() {
+	use stencil_webview::{WebEvent, deliver};
 	const LINK: Modifiers = Modifiers { primary: true, ..NONE };
 	const AWAY: Vec2 = Vec2::new(2.0, 2.0);
 	/// What is done, with the path at the point, while the click waits.
@@ -2702,18 +2695,22 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 			},
 			false,
 		),
-		// The page's native view takes the press; its focus is all the app hears.
+		// The page's native view takes the press and reports how it gained focus.
 		(
 			"a press in a web page",
 			|app, _| {
 				let (block, page) = browser_page(app);
 				assert_ne!(app.session.focus_id(), Some(block), "the terminal has focus");
-				page_focused(app, page);
+				deliver(&mut app.ui, page, WebEvent::Focus(true));
+				app.drain_deferred();
+				assert_ne!(app.session.focus_id(), Some(block), "autofocus leaves the terminal active");
+				deliver(&mut app.ui, page, WebEvent::PointerFocus);
+				app.drain_deferred();
 				assert_eq!(app.session.focus_id(), Some(block), "the page's block has focus");
 			},
 			false,
 		),
-		// The page reports the focus Tern gives it the same way.
+		// A reply to Tern's focus request is not a press.
 		(
 			"a web page Tern focused, following the pointer",
 			|app, at| {
@@ -2728,7 +2725,8 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 				assert_eq!(app.session.focus_id(), Some(block), "focus follows the pointer");
 				crate::view::browser::sync(app);
 				assert!(app.ui.web_slot(page).expect("its web view").focused, "Tern asked");
-				page_focused(app, page);
+				deliver(&mut app.ui, page, WebEvent::Focus(true));
+				app.drain_deferred();
 				app.session.settings.focus_follows_mouse = false;
 			},
 			true,

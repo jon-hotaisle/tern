@@ -757,13 +757,14 @@ fn reported(
 	match event {
 		// Only a click on the frame gives a page the keyboard: one that
 		// took it by itself hands it back.
-		WebEvent::Focus(true) if !w.focused => {
-			if let Some(els) = w.els {
+		WebEvent::Focus(true) | WebEvent::PointerFocus => {
+			if !w.focused
+				&& let Some(els) = w.els
+			{
 				c.ui.web_focus(els.page, false);
 			}
 			return;
 		},
-		WebEvent::Focus(true) => return,
 		WebEvent::Focus(false) => {
 			if !w.focused {
 				return;

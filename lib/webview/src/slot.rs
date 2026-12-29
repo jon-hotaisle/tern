@@ -122,8 +122,12 @@ pub enum WebEvent {
 		/// [`WebNav::Forward`] has somewhere to go.
 		forward: bool,
 	},
-	/// The web view gained (`true`) or lost keyboard focus.
+	/// The web view gained (`true`) or lost keyboard focus. A gain alone
+	/// does not imply a click: the app or the page may have requested it.
 	Focus(bool),
+	/// A press in the web view gave it keyboard focus, reported instead of
+	/// `Focus(true)` when the host can identify the press.
+	PointerFocus,
 	/// The page asked for a new window (a `target="_blank"` link,
 	/// `window.open`) at this address; nothing opens unless the app does.
 	NewWindow(String),
@@ -402,7 +406,8 @@ pub struct WebSlot {
 	/// slot or [`WebDocument::release_web_still`] removes the image.
 	pub still: Option<(ImageKey, [u32; 2])>,
 	/// The page has keyboard focus: as last asked
-	/// ([`WebDocument::web_focus`]) or reported ([`WebEvent::Focus`]).
+	/// ([`WebDocument::web_focus`]) or reported ([`WebEvent::Focus`],
+	/// [`WebEvent::PointerFocus`]).
 	pub focused: bool,
 	/// Where the page keeps its cookies and storage
 	/// ([`WebDocument::set_web_profile`]).
@@ -1151,6 +1156,11 @@ pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 		WebEvent::Title(title) => title.clone_into(&mut slot.title),
 		WebEvent::Url(url) if !url.is_empty() => url.clone_into(&mut slot.url),
 		WebEvent::Focus(focused) => slot.focused = *focused,
+		WebEvent::PointerFocus => {
+			slot.focused = true;
+			// A click supersedes a pending return of focus to the document.
+			slot.focus = None;
+		},
 		WebEvent::SnapshotFailed => slot.capture = None,
 		WebEvent::Snapshot { key, size } => {
 			replaced = slot
@@ -1161,7 +1171,7 @@ pub fn take_in(doc: &mut Document, node: NodeId, event: &WebEvent) -> bool {
 		},
 		_ => {},
 	}
-	if matches!(event, WebEvent::Focus(_)) {
+	if matches!(event, WebEvent::Focus(_) | WebEvent::PointerFocus) {
 		sync_keyboard(doc, node);
 	}
 	if let Some(old) = replaced {
@@ -1234,6 +1244,13 @@ mod tests {
 		assert!(!keyboard(&doc), "a hidden page has no keys");
 		doc.set_web_hidden(page, false);
 		assert!(keyboard(&doc));
+
+		// The user can click back into the page before the driver has
+		// applied the document's request to take the keyboard.
+		doc.web_focus(page, false);
+		deliver(&mut doc, page, WebEvent::PointerFocus);
+		assert!(keyboard(&doc));
+		assert_eq!(doc.take_web_requests(page).focus, None);
 	}
 
 	#[test]

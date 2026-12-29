@@ -90,6 +90,7 @@ use windows::{
 	core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR},
 };
 use windows_sys::Win32::{
+	Foundation::POINT,
 	Graphics::Gdi::{
 		CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HRGN, RGN_AND, RGN_DIFF, RGN_OR,
 		SetWindowRgn,
@@ -99,12 +100,15 @@ use windows_sys::Win32::{
 		Memory::{GlobalLock, GlobalSize, GlobalUnlock},
 	},
 	UI::{
-		Input::KeyboardAndMouse::{EnableWindow, GetFocus, SetFocus, VK_ESCAPE, VK_F1, VK_F24},
+		Input::KeyboardAndMouse::{
+			EnableWindow, GetFocus, GetKeyState, SetFocus, VK_ESCAPE, VK_F1, VK_F24, VK_LBUTTON,
+			VK_MBUTTON, VK_RBUTTON,
+		},
 		WindowsAndMessaging::{
-			CreateWindowExW, DefWindowProcW, DestroyWindow, HWND_TOP, IsChild, MSG, PostMessageW,
-			RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
-			SetWindowPos, ShowWindow, WM_KEYDOWN, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
-			WS_CLIPSIBLINGS,
+			CreateWindowExW, DefWindowProcW, DestroyWindow, GetMessagePos, HWND_TOP, IsChild, MSG,
+			PostMessageW, RegisterClassW, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+			SWP_NOZORDER, SetWindowPos, ShowWindow, WM_KEYDOWN, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD,
+			WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WindowFromPoint,
 		},
 	},
 };
@@ -1189,6 +1193,7 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 			return;
 		};
 		(Rc::clone(&entry.file), PageKeys {
+			frame:   entry.frame,
 			playing: Rc::clone(&entry.playing),
 			escapes: Rc::clone(&entry.escapes),
 		})
@@ -1246,12 +1251,31 @@ fn attach(weak: &Weak<Shared>, id: WebViewId, controller: ICoreWebView2Controlle
 	shared.webviews.settle_focus(id);
 }
 
-/// What a web view's accelerator key handler reads of its [`Entry`].
+/// What a web view's focus and accelerator key handlers read of its [`Entry`].
 struct PageKeys {
+	/// [`Entry::frame`].
+	frame:   windows_sys::Win32::Foundation::HWND,
 	/// [`Entry::playing`].
 	playing: Rc<Cell<u32>>,
 	/// [`Entry::escapes`].
 	escapes: Rc<Cell<bool>>,
+}
+
+/// `GotFocus` carries no cause. Check the button state and hit window of
+/// the message being handled, not where the cursor has moved since.
+fn pressed_in(frame: windows_sys::Win32::Foundation::HWND) -> bool {
+	// SAFETY: queries of the current thread's input queue and window tree.
+	unsafe {
+		if ![VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+			.into_iter()
+			.any(|key| GetKeyState(i32::from(key)) < 0)
+		{
+			return false;
+		}
+		let (x, y) = input::lparam_point(GetMessagePos() as isize);
+		let hit = WindowFromPoint(POINT { x, y });
+		hit == frame || IsChild(frame, hit) != 0
+	}
 }
 
 /// Whether accelerator key `vk` of a page that leaves Escape to the app
@@ -1483,8 +1507,14 @@ fn subscribe(
 		Ok(())
 	}));
 	let w = weak.clone();
+	let PageKeys { frame, playing, escapes } = keys;
 	let got = FocusChangedEventHandler::create(Box::new(move |_, _| {
-		report(&w, id, WebViewEvent::Focus(true));
+		let event = if pressed_in(frame) {
+			WebViewEvent::PointerFocus
+		} else {
+			WebViewEvent::Focus(true)
+		};
+		report(&w, id, event);
 		Ok(())
 	}));
 	let w = weak.clone();
@@ -1493,7 +1523,6 @@ fn subscribe(
 		Ok(())
 	}));
 	let w = weak.clone();
-	let PageKeys { playing, escapes } = keys;
 	let keys = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
 		let (Some(args), Some(shared)) = (args, w.upgrade()) else {
 			return Ok(());
@@ -1528,7 +1557,7 @@ fn subscribe(
 			wParam: vk as usize,
 			lParam: lparam as isize,
 			time: 0,
-			pt: windows_sys::Win32::Foundation::POINT { x: 0, y: 0 },
+			pt: POINT { x: 0, y: 0 },
 		};
 		// The app handles the key right here, and may close this very web
 		// view or open a dialog: both wait for this handler to return.

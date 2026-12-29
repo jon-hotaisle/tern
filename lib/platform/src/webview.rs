@@ -15,7 +15,7 @@
 //! one, else the system's, else WebKitGTK 4.1's, rendered
 //! offscreen; each loaded at run time) on subsurfaces of the
 //! window, the web an `<iframe>` over the canvas (cross-origin frames report
-//! no title, history or focus beyond the frame's own `focus`).
+//! no title, history or focus beyond the frame itself).
 //!
 //! A web view sits above everything the app draws, so the app keeps it out
 //! of sight while anything it draws covers the area; a page that shows in
@@ -279,8 +279,12 @@ pub enum WebViewEvent {
 		/// [`WebNav::Forward`] has somewhere to go.
 		forward: bool,
 	},
-	/// The web view gained (`true`) or lost keyboard focus.
+	/// The web view gained (`true`) or lost keyboard focus. A gain alone
+	/// does not imply a click: the app or the page may have requested it.
 	Focus(bool),
+	/// A press in the web view gave it keyboard focus, reported instead of
+	/// `Focus(true)` when the host can identify the press.
+	PointerFocus,
 	/// The page asked for a new window (a `target="_blank"` link,
 	/// `window.open`) at this address; nothing opens unless the app does.
 	NewWindow(String),

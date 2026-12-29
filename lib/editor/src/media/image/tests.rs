@@ -690,14 +690,10 @@ fn a_click_into_the_external_page_activates_the_block() {
 			v.page()
 		})
 		.expect("external");
-	// The native view keeps the press from the document: its focus is all
-	// the block hears.
-	let focus = |app: &mut App, on| {
-		stencil_webview::deliver(&mut app.doc, page, WebEvent::Focus(on));
-	};
-	focus(&mut app, false);
+	stencil_webview::deliver(&mut app.doc, page, WebEvent::Focus(false));
+	stencil_webview::deliver(&mut app.doc, page, WebEvent::Focus(true));
 	assert_eq!(app.active.get(), 0);
-	focus(&mut app, true);
+	stencil_webview::deliver(&mut app.doc, page, WebEvent::PointerFocus);
 	assert_eq!(app.active.get(), 1);
 }
 
