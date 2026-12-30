@@ -1,6 +1,7 @@
 //! Files pane layout and scrolling in a headless window.
 
 use stencil_harness::{Session, Viewport};
+use stencil_ui::css::Property;
 use tern::{
 	filetree::FilesTab,
 	settings::FilesSide,
@@ -299,6 +300,26 @@ fn the_same_button_hides_and_reopens_the_selected_files_view() {
 		assert_eq!(tern::view::files::is_open(session.app()), open);
 	}
 	assert_eq!(session.app().session.files.tab, FilesTab::Refs);
+}
+
+#[test]
+fn float_hides_the_files_button_while_typing_and_reveals_it_on_pointer_motion() {
+	let mut session = window("files-float-typing", 1280.0);
+	for line in ["ready", "layout float", "style compact", "tabs horizontal", "ready"] {
+		run(&mut session, line);
+	}
+	for (action, opacity) in [("type hello", 0.0), ("move 400 300", 1.0)] {
+		run(&mut session, action);
+		run(&mut session, "wait 600");
+		let ui = &session.app().ui;
+		let button = ui.query_all(".tb-lead .tn-files-t").unwrap()[0];
+		assert!(ui.rect_now(button).raw().w > 0.0);
+		assert_eq!(
+			ui.node(button).style().computed.number(Property::Opacity),
+			Some(opacity),
+			"{action}"
+		);
+	}
 }
 
 #[test]

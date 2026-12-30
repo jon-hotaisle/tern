@@ -1114,7 +1114,9 @@
 			box-shadow: none;
 			transform: translateY(-6px);
 			pointer-events: none;
-			> * {
+			/* The lead is display: contents, so its buttons paint directly in the pill. */
+			> *,
+			> .tb-lead > * {
 				opacity: 0;
 			}
 		}
@@ -1207,7 +1209,7 @@
 	}
 
 	/* what the pill holds fades with it, but for a child that times its own transitions (a button) */
-	:where(html.lay-float .tb-in) > * {
+	:where(html.lay-float .tb-in, html.lay-float .tb-in > .tb-lead) > * {
 		transition: opacity 0.3s var(--ease);
 	}
 
