@@ -2324,8 +2324,8 @@ mod tests {
 			"==> Auto-updating Homebrew...\n==> Updated Homebrew from 7.0.24 to 7.0.25.\n==> \
 			 Downloading bottle manifests\n✔︎ Bottle Manifest mise (2026.12.23) Verified \
 			 15.2KB/15.2KB\n==> Would upgrade 2 outdated packages\nmise 2026.12.22 -> 2026.12.23 \
-			 (116.8MB)\nthaw@beta 3.1.0-rc.2 -> 3.1.0-rc.3\n==> Do you want to proceed with the \
-			 upgrade? [y/n]\n",
+			 (116.8MB)\nthaw@beta 3.1.0-rc.2 -> 3.1.0-rc.3\n==> 1 Pinned package not upgraded\nnode \
+			 22.0\n==> Do you want to proceed with the upgrade? [y/n]\n",
 		) {
 			lens.line(&l);
 		}
@@ -2349,6 +2349,167 @@ mod tests {
 			assert!(!text(&v).contains("[y/n]") && !text(&v).contains('#'));
 			assert!(text(&v).contains("7.0.25"));
 		}
+	}
+
+	#[test]
+	fn upgrade_preserves_secondary_sections_at_confirmation_and_in_dry_runs() {
+		let summary = "==> Would install 1 dependency\noniguruma 6.9.10 (1MB)\n==> Would upgrade 1 \
+		               requested outdated package\njq 1.7 -> 1.8 (4MB)\n==> Would upgrade 1 \
+		               dependent\nfoo 1.0 -> 1.1\n==> 1 Pinned package not upgraded\nnode 22.0 -> \
+		               23.0\n==> 1 Deprecated or disabled package\noldpkg (deprecated)\n";
+		let line = "brew upgrade jq";
+		let inv = Invocation { line, typed: line, cwd: None };
+		let mut lens = open(&Command::parse(&inv).unwrap()).unwrap();
+		lens.tail(testing::lines(&format!(
+			"{summary}==> Do you want to proceed with the upgrade? [y/n]\n"
+		)));
+		let live = lens.view().unwrap();
+		assert!(text(&live).ends_with("[y/n]"));
+		for view in [live, run("brew upgrade --dry-run jq", summary)] {
+			assert_eq!(rows(&view).len(), 1);
+			assert_eq!(cell(&view, 0, "Package").0, "jq");
+			let notes = text(&view);
+			for item in [
+				"Would install 1 dependency",
+				"oniguruma 6.9.10",
+				"Would upgrade 1 dependent",
+				"foo 1.0 -> 1.1",
+				"Pinned package not upgraded",
+				"node 22.0",
+				"Deprecated or disabled package",
+				"oldpkg (deprecated)",
+			] {
+				assert!(notes.contains(item), "missing {item}");
+			}
+		}
+	}
+
+	#[test]
+	fn version_only_plans_and_single_upgrades_keep_their_versions() {
+		let v = run(
+			"brew upgrade --dry-run",
+			"==> Would upgrade 2 outdated packages\njq 1.8 (4MB)\nfoo 1.0 -> 1.1\n",
+		);
+		assert_eq!(cell(&v, 0, "Version").0, "1.8");
+		assert_eq!(cell(&v, 0, "Size").0, "4MB");
+		assert_eq!(cell(&v, 1, "Version").0, "1.0 → 1.1");
+		let v = run(
+			"brew upgrade jq --display-times",
+			"==> Upgrading jq\n  1.7 -> 1.8 --verbose\n/opt/homebrew/Cellar/jq/1.8: 12 files, \
+			 4MB\n==> Installation times\njq    1.200 s\n",
+		);
+		assert_eq!(cell(&v, 0, "Version").0, "1.7 → 1.8");
+		assert!(text(&v).contains("Installation times"));
+		assert!(text(&v).ends_with("1.200 s"));
+	}
+
+	#[test]
+	fn queue_marks_and_cask_receipts_do_not_require_phase_text() {
+		let v = run(
+			"brew upgrade",
+			"✘ Bottle Manifest jq (1.8)\n==> Fetching downloads for: jq, foo and bar\n✘ Bottle jq \
+			 (1.8) ### Downloading 1MB/4MB\n✔︎ Cask foo (2.0)\n✘ Bottle bar (3)\n==> Upgrading \
+			 foo\n1.0 -> 2.0\nfoo was successfully upgraded.\n",
+		);
+		assert_eq!(cell(&v, 0, "Status").0, "Failed");
+		assert_eq!(cell(&v, 1, "Status").0, "Installed");
+		assert_eq!(cell(&v, 2, "Status").0, "Failed");
+		assert!(text(&v).contains("Bottle Manifest jq (1.8)"));
+	}
+
+	#[test]
+	fn source_targets_and_prefetched_dependents_keep_their_explanations() {
+		let v = run(
+			"brew upgrade",
+			"==> Would upgrade 2 outdated packages\ntmux HEAD-1234567 -> latest HEAD\njq 1.7 -> 1.8 \
+			 (4MB)\n==> Not upgrading jq: installed runtime dependencies satisfy bottle metadata\n",
+		);
+		assert_eq!(cell(&v, 0, "Version").0, "HEAD-1234567 → latest HEAD");
+		assert!(text(&v).contains("Not upgrading jq: installed runtime dependencies"));
+	}
+
+	#[test]
+	fn transfers_match_versioned_aliases_and_unique_truncated_names() {
+		let v = run(
+			"brew upgrade",
+			"==> Would upgrade 2 outdated packages\npython 3.14.1 -> 3.14.2\nopenssl@3 3.6.0 -> \
+			 3.6.1\n==> Fetching downloads for: python@3.14 and openssl@3\n✔︎ Bottle op   Downloaded \
+			 1MB/1MB\n✔︎ Bottle python@3.14 (3.14.2) Downloaded \
+			 5MB/5MB\n/opt/homebrew/Cellar/python@3.14/3.14.2: 20 files, 5MB\n",
+		);
+		assert_eq!(rows(&v).len(), 2);
+		assert_eq!(cell(&v, 0, "Status").0, "Installed");
+		assert_eq!(cell(&v, 1, "Status").0, "Downloaded");
+	}
+
+	#[test]
+	fn individual_upgrades_disambiguate_shared_names_and_record_cask_installs() {
+		let v = run(
+			"brew upgrade",
+			"==> Would upgrade 2 outdated packages\ntransmission 3.0 -> 4.0\ntransmission 3.1 -> \
+			 4.0\n==> Upgrading transmission\n3.0 -> 4.0\n==> Upgrading transmission\n3.1 -> 4.0\n✔︎ \
+			 Cask dep (5) Downloaded 3MB/3MB\ndep was successfully installed.\n",
+		);
+		assert_eq!(cell(&v, 0, "Version").0, "3.0 → 4.0");
+		assert_eq!(cell(&v, 1, "Version").0, "3.1 → 4.0");
+		assert_eq!(cell(&v, 2, "Status").0, "Installed");
+	}
+
+	#[test]
+	fn clipped_transfer_descriptions_never_invent_versions_or_manifest_packages() {
+		let v = run(
+			"brew upgrade",
+			"==> Downloading bottle manifests\n✔︎ Bottle Ma  Verified 10KB/10KB\n==> Would upgrade 1 \
+			 outdated package\nopenssl@3 3.6.0 -> 3.6.1\n==> Fetching downloads for: openssl@3\n✔︎ \
+			 Bottle openssl@3 (3   Downloaded 5MB/5MB\n",
+		);
+		assert_eq!(rows(&v).len(), 1);
+		assert_eq!(cell(&v, 0, "Version").0, "3.6.0 → 3.6.1");
+		assert_eq!(cell(&v, 0, "Status").0, "Downloaded");
+		assert_eq!(cell(&v, 0, "Size").0, "5MB");
+	}
+
+	#[test]
+	fn upgrades_without_confirmation_reconcile_canonical_downloads_and_shared_names() {
+		let v = run(
+			"brew upgrade --yes",
+			"==> Fetching downloads for: python@3.14, transmission and transmission\n✔︎ Bottle \
+			 python@3.14 (3.14.2) Downloaded 5MB/5MB\n✔︎ Cask transmission (4.0) Downloaded \
+			 3MB/3MB\n✔︎ Bottle transmission (4.0) Downloaded 1MB/1MB\n==> Upgrading python\n3.14.1 \
+			 -> 3.14.2\n/opt/homebrew/Cellar/python@3.14/3.14.2: 12 files, 5MB\n==> Upgrading \
+			 transmission\n3.0 -> 4.0\n/opt/homebrew/Cellar/transmission/4.0: 4 files, 1MB\n==> \
+			 Upgrading transmission\n3.1 -> 4.0\ntransmission was successfully upgraded.\n",
+		);
+		assert_eq!(rows(&v).len(), 3);
+		assert_eq!(cell(&v, 0, "Version").0, "3.14.1 → 3.14.2");
+		assert_eq!(cell(&v, 1, "Version").0, "3.0 → 4.0");
+		assert_eq!(cell(&v, 2, "Version").0, "3.1 → 4.0");
+	}
+
+	#[test]
+	fn live_extraction_replaces_download_progress() {
+		let line = "brew upgrade";
+		let inv = Invocation { line, typed: line, cwd: None };
+		let mut lens = open(&Command::parse(&inv).unwrap()).unwrap();
+		lens.tail(testing::lines(
+			"==> Fetching downloads for: jq\n⠋ Bottle jq (1.8) Extracting 4MB/4MB\n",
+		));
+		assert_eq!(cell(&lens.view().unwrap(), 0, "Status").0, "Extracting");
+	}
+
+	#[test]
+	fn questions_in_upgrade_diagnostics_are_not_transient_prompts() {
+		let v = run(
+			"brew upgrade",
+			"==> Fetching downloads for: jq\nWarning: stale link\nRemove it? [y/n]\n==> \
+			 Caveats\nWhich shell?\nRun brew shellenv\nError: linking failed\nIs another process \
+			 using /opt/homebrew?\nTry again\n",
+		);
+		let notes = text(&v);
+		assert!(notes.contains("Remove it? [y/n]"));
+		assert!(notes.contains("Which shell?"));
+		assert!(notes.contains("Is another process using /opt/homebrew?"));
+		assert!(notes.ends_with("Try again"));
 	}
 
 	#[test]

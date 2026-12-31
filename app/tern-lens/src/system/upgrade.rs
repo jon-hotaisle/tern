@@ -36,6 +36,14 @@ fn token(name: &str) -> &str {
 	name.rsplit_once('/').map_or(name, |(_, short)| short)
 }
 
+fn versioned_alias<'a>(name: &'a str, version: &str) -> Option<&'a str> {
+	let (base, suffix) = name.rsplit_once('@')?;
+	let rest = version.strip_prefix(suffix)?;
+	(suffix.starts_with(|c: char| c.is_ascii_digit())
+		&& (rest.is_empty() || rest.starts_with(['.', '_'])))
+	.then_some(base)
+}
+
 impl<'a> Packages<'a> {
 	fn choose(&self, first: usize, other: usize, cask: bool, name: &str, version: &str) -> usize {
 		let row = &self.rows[first];
@@ -56,6 +64,73 @@ impl<'a> Packages<'a> {
 		if use_other { other } else { first }
 	}
 
+	/// A versioned formula may be requested by its unversioned alias.
+	/// Require both the name and the planned version to agree; a
+	/// dependency with a similar name is not evidence of an alias.
+	fn key(&self, name: &'a str) -> &'a str {
+		let key = token(name);
+		if let Some((base, _)) = key.rsplit_once('@')
+			&& !self.index.contains_key(key)
+			&& let Some(&i) = self.index.get(base)
+			&& versioned_alias(key, self.rows[i].to).is_some()
+		{
+			base
+		} else {
+			key
+		}
+	}
+
+	/// Without a plan the canonical name can precede the alias. Prefer
+	/// an exact name, then a unique versioned match. For a shared token
+	/// an individual upgrade can also be identified by the old version
+	/// or by the fact that the other install already finished.
+	fn transition(&self, p: &Package<'a>) -> Option<usize> {
+		let key = self.key(p.name);
+		let Some(&i) = self.index.get(key) else {
+			let mut matches = self
+				.index
+				.range(key..)
+				.take_while(|(name, _)| name.starts_with(key))
+				.filter(|(name, _)| versioned_alias(name, p.to) == Some(key));
+			let (_, &i) = matches.next()?;
+			return matches.next().is_none().then_some(i);
+		};
+		let row = &self.rows[i];
+		let Some(other) = row.other else {
+			return Some(i);
+		};
+		let alt = &self.rows[other];
+		let second = if !p.from.is_empty() && (row.from == p.from) != (alt.from == p.from) {
+			alt.from == p.from
+		} else if (row.to == p.to) != (alt.to == p.to) {
+			alt.to == p.to
+		} else if row.receipt.is_some() != alt.receipt.is_some() {
+			row.receipt.is_some()
+		} else if row.from.is_empty() != alt.from.is_empty() {
+			alt.from.is_empty()
+		} else {
+			row.cask == Some(true) || alt.cask == Some(false)
+		};
+		Some(if second { other } else { i })
+	}
+
+	/// The progress formatter truncates the description before the
+	/// phase and byte columns. Only expand a unique, non-exact prefix.
+	fn transfer_name(&self, name: &'a str, version: &str, transfer: &Transfer<'_>) -> &'a str {
+		if version.is_empty() && !transfer.size.is_empty() && !self.index.contains_key(name) {
+			let mut candidates = self
+				.index
+				.range(name..)
+				.take_while(|(key, _)| key.starts_with(name));
+			if let Some((_, &i)) = candidates.next()
+				&& candidates.next().is_none()
+			{
+				return self.rows[i].name;
+			}
+		}
+		name
+	}
+
 	fn package(
 		&mut self,
 		name: &'a str,
@@ -63,17 +138,21 @@ impl<'a> Packages<'a> {
 		cask: Option<bool>,
 		plan: usize,
 	) -> &mut Package<'a> {
-		let key = token(name);
+		let key = if plan == 0 {
+			self.key(name)
+		} else {
+			token(name)
+		};
 		let i = if let Some(first) = self.index.get(key).copied() {
 			let row = &self.rows[first];
 			if let Some(other) = row.other {
 				match cask {
 					Some(kind) => self.choose(first, other, kind, name, version),
-					None if row.plan == plan => other,
+					None if plan != 0 && row.plan == plan => other,
 					None => first,
 				}
 			} else if (cask.is_some() && row.cask.is_some() && cask != row.cask)
-				|| (cask.is_none() && row.plan == plan)
+				|| (cask.is_none() && plan != 0 && row.plan == plan)
 			{
 				let other = self.rows.len();
 				self.rows[first].other = Some(other);
@@ -188,7 +267,7 @@ impl Transfer<'_> {
 		if live && let Some(value) = self.fraction {
 			return build::meter_cell(value, None);
 		}
-		if !live && matches!(self.state, "Downloading" | "Verifying") {
+		if !live && matches!(self.state, "Downloading" | "Verifying" | "Extracting") {
 			return Vec::new().into();
 		}
 		let style = if self.complete() {
@@ -205,6 +284,9 @@ impl Transfer<'_> {
 /// A spinner or checkmark, kind, name, optional version, optional hash bar,
 /// then status and byte counts. The padding may be on either side of `/`.
 fn transfer(line: &str) -> Option<(&str, &str, bool, Transfer<'_>)> {
+	let original = line;
+	let rejected = line.starts_with(['✘', '✗']);
+	let fulfilled = line.starts_with(['✔', '✓']);
 	let line = line
 		.trim_start_matches(|c: char| {
 			matches!(c, '✔' | '✓' | '✘' | '✗' | '\u{fe0e}' | '\u{fe0f}' | '\u{2800}'..='\u{28ff}')
@@ -215,21 +297,57 @@ fn transfer(line: &str) -> Option<(&str, &str, bool, Transfer<'_>)> {
 		return None;
 	}
 	let manifest = rest.strip_prefix("Manifest ");
-	let (name, rest) = manifest
-		.unwrap_or(rest)
-		.trim_start()
-		.split_once(char::is_whitespace)?;
+	let rest = manifest.unwrap_or(rest).trim_start();
+	let (name, rest) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+	// On narrow terminals only part of "Manifest" can fit before
+	// the phase. Do not use that fragment as a package name.
+	if name.is_empty() || (kind == "Bottle" && manifest.is_none() && "Manifest".starts_with(name)) {
+		return None;
+	}
 	let rest = rest.trim_start();
-	let (version, rest) = rest
-		.strip_prefix('(')
-		.and_then(|v| v.split_once(')'))
-		.unwrap_or(("", rest));
+	let (version, rest) = if let Some(v) = rest.strip_prefix('(') {
+		if let Some(pair) = v.split_once(')') {
+			pair
+		} else {
+			// A clipped description can still have a complete phase and
+			// byte counts. Never treat the partial version as a target.
+			(
+				"",
+				v.split_once(char::is_whitespace)
+					.map_or("", |(_, tail)| tail),
+			)
+		}
+	} else {
+		("", rest)
+	};
 	let rest = rest.trim_start_matches([' ', '#', '\t']);
-	let state =
-		["Downloading", "Downloaded", "Already downloaded", "Verified", "Verifying", "Failed"]
-			.into_iter()
-			.find(|s| rest.starts_with(s))?;
-	let counts = rest[state.len()..].trim();
+	// The leading mark is the queue result. The phase can still say
+	// "Downloading" on rejection, or be absent when there is no size.
+	let phase = [
+		"Downloading",
+		"Downloaded",
+		"Already downloaded",
+		"Verified",
+		"Verifying",
+		"Extracting",
+		"Failed",
+	]
+	.into_iter()
+	.find(|s| rest.starts_with(s));
+	let state = if rejected {
+		"Failed"
+	} else if let Some(phase) = phase {
+		phase
+	} else if fulfilled && rest.is_empty() {
+		if manifest.is_some() {
+			"Verified"
+		} else {
+			"Downloaded"
+		}
+	} else {
+		return None;
+	};
+	let counts = phase.map_or("", |phase| rest[phase.len()..].trim());
 	let mut size = counts;
 	let mut fraction = None;
 	if let Some((have, total)) = counts.split_once('/') {
@@ -243,29 +361,57 @@ fn transfer(line: &str) -> Option<(&str, &str, bool, Transfer<'_>)> {
 			size = total.trim();
 		}
 	}
-	Some((name, version, manifest.is_some(), Transfer { line, kind, state, size, fraction }))
+	Some((name, version, manifest.is_some(), Transfer {
+		line: original,
+		kind,
+		state,
+		size,
+		fraction,
+	}))
 }
 
-/// `mise 2026.12.22 -> 2026.12.23 (116.8MB)`; casks can omit the size.
-fn plan(line: &str) -> Option<Package<'_>> {
-	let mut words = line.split_whitespace();
-	let name = words.next()?;
-	let from = words.next()?;
-	if !matches!(words.next()?, "->" | "→") {
+/// A plan lists `name [old ->] new [(size)]`. An individual upgrade
+/// names the package in its heading and prints `[old] -> new [options]`.
+fn plan<'a>(line: &'a str, named: Option<&'a str>) -> Option<Package<'a>> {
+	let (name, versions) = match named {
+		Some(name) => (name, line),
+		None => line.split_once(char::is_whitespace)?,
+	};
+	if !name.starts_with(|c: char| c.is_ascii_alphanumeric()) || name.ends_with(':') {
 		return None;
 	}
-	let to = words.next()?;
-	let size = words
-		.next()
-		.and_then(|s| s.strip_prefix('(')?.strip_suffix(')'))
-		.unwrap_or_default();
+	let versions = versions.trim();
+	let (versions, size) =
+		if let Some((before, size)) = versions.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) {
+			(before.trim_end(), size)
+		} else {
+			(versions, "")
+		};
+	let (from, to) = match versions
+		.split_once("->")
+		.or_else(|| versions.split_once('→'))
+	{
+		Some((from, to)) => (from.trim_end(), to.trim_start()),
+		None if named.is_none() && !versions.contains(char::is_whitespace) => ("", versions),
+		None => return None,
+	};
+	// The target can be `latest HEAD`, not necessarily one word.
+	let to = to
+		.split_once(" --")
+		.map_or(to, |(version, _)| version.trim_end());
+	if to.is_empty() {
+		return None;
+	}
 	Some(Package { name, from, to, size, ..Package::default() })
 }
 
 /// Homebrew's installation badge can be customized or disabled. Identify
 /// the receipt by its Cellar path and file count or cask success message.
 fn receipt(line: &str) -> Option<(&str, &str, bool)> {
-	if let Some(done) = line.strip_suffix(" was successfully upgraded!") {
+	if let Some(done) = line.strip_suffix(['.', '!']).and_then(|s| {
+		s.strip_suffix(" was successfully upgraded")
+			.or_else(|| s.strip_suffix(" was successfully installed"))
+	}) {
 		return Some((done.split_whitespace().next_back()?, line, true));
 	}
 	let (heading, files) = line.rsplit_once(": ")?;
@@ -290,10 +436,12 @@ pub(super) fn view(texts: &[&str], status: Option<i32>) -> Option<Node> {
 	let mut notes = Vec::new();
 	let mut detail = None;
 	let mut planning = false;
+	let mut upgrading = None;
 	let mut plan_number = 0;
 	let mut prompt = None;
 	for line in texts.iter().map(|l| l.trim()).filter(|l| !l.is_empty()) {
 		prompt = None;
+		let named = upgrading.take();
 		if let Some((name, version, manifest, transfer)) = transfer(line) {
 			let group = if manifest {
 				&mut manifests
@@ -301,6 +449,7 @@ pub(super) fn view(texts: &[&str], status: Option<i32>) -> Option<Node> {
 				&mut packages
 			};
 			let cask = transfer.kind == "Cask";
+			let name = group.transfer_name(name, version, &transfer);
 			let row = group.package(name, version, Some(cask), 0);
 			if row.to.is_empty() {
 				row.to = version;
@@ -308,12 +457,25 @@ pub(super) fn view(texts: &[&str], status: Option<i32>) -> Option<Node> {
 			row.transfer = Some(transfer);
 			continue;
 		}
-		if planning && let Some(p) = plan(line) {
-			let row = packages.package(p.name, p.to, None, plan_number);
-			row.plan = plan_number;
-			row.from = p.from;
+		if (planning || named.is_some())
+			&& detail.is_none()
+			&& !line.contains("? [")
+			&& !line.ends_with(['?', ':'])
+			&& let Some(p) = plan(line, named)
+		{
+			let group = if planning { plan_number } else { 0 };
+			let row = match named.and_then(|_| packages.transition(&p)) {
+				Some(i) => &mut packages.rows[i],
+				None => packages.package(p.name, p.to, None, group),
+			};
+			if planning {
+				row.plan = group;
+				row.size = p.size;
+			}
+			if !p.from.is_empty() {
+				row.from = p.from;
+			}
 			row.to = p.to;
-			row.size = p.size;
 			continue;
 		}
 		// A custom install badge can look like a generic step heading.
@@ -325,7 +487,7 @@ pub(super) fn view(texts: &[&str], status: Option<i32>) -> Option<Node> {
 			} else {
 				receipt.rsplit('/').next().unwrap_or_default()
 			};
-			if packages.index.contains_key(token(name)) {
+			if packages.index.contains_key(packages.key(name)) {
 				let row = packages.package(name, version, Some(cask), 0);
 				if row.to.is_empty() {
 					row.to = version;
@@ -342,17 +504,20 @@ pub(super) fn view(texts: &[&str], status: Option<i32>) -> Option<Node> {
 			detail = Some("warning");
 		} else if line.starts_with("Error:") {
 			detail = Some("error");
-		} else if line.contains("? [")
-			|| line.ends_with('?')
-			|| (line.ends_with(':') && !line.starts_with("==> ") && detail.is_none())
-		{
-			prompt = Some(line.strip_prefix("==> ").unwrap_or(line));
-			continue;
 		} else if let Some(step) = line.strip_prefix("==> ") {
+			// Only a new heading can interrupt a multi-line diagnostic.
+			// A question in its body is part of the message.
+			if step.contains("? [") || step.ends_with('?') {
+				prompt = Some(step);
+				detail = None;
+				planning = false;
+				continue;
+			}
 			// Grouped caveats introduce each formula with another heading.
 			// Keep the subsequent service or shell instructions with it.
 			let caveat = detail == Some("") && !step.contains(char::is_whitespace);
 			detail = None;
+			action = None;
 			planning = (step.starts_with("Would upgrade ") || step.starts_with("Upgrading "))
 				&& step.contains("outdated package");
 			if planning {
@@ -370,6 +535,8 @@ pub(super) fn view(texts: &[&str], status: Option<i32>) -> Option<Node> {
 				for name in names.split_whitespace().filter(|&s| s != "and") {
 					let name = name.trim_end_matches(',');
 					if name.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+						let key = packages.key(name);
+						let name = if key == token(name) { name } else { key };
 						packages.package(name, "", None, plan_number).plan = plan_number;
 					}
 				}
@@ -377,7 +544,24 @@ pub(super) fn view(texts: &[&str], status: Option<i32>) -> Option<Node> {
 				manifest_label = step.strip_prefix("Downloading ");
 			} else if step.starts_with("Updated Homebrew from ") {
 				update = Some(step);
-			} else if step == "Caveats" || caveat {
+			} else if let Some(name) = step
+				.strip_prefix("Upgrading ")
+				.filter(|n| !n.contains(char::is_whitespace))
+			{
+				upgrading = Some(name);
+				action = Some(step);
+			} else if step == "Caveats"
+				|| step == "Installation times"
+				|| caveat
+				|| step.starts_with("Would ")
+				|| step.starts_with("Upgraded ")
+				|| step.starts_with("Not upgrading ")
+				|| step.starts_with("Built ")
+				|| step.starts_with(|c: char| c.is_ascii_digit())
+			{
+				// Homebrew surrounds the requested upgrades with dependency,
+				// pinned, deprecated and source-build sections. Preserve their
+				// headings and rows without counting them as downloads.
 				detail = Some("");
 			} else if !packages.rows.is_empty() {
 				action = Some(step);
@@ -389,7 +573,9 @@ pub(super) fn view(texts: &[&str], status: Option<i32>) -> Option<Node> {
 			// Retain diagnostics from arbitrary install scripts, including
 			// those before Homebrew's own error. An unrecognized live
 			// tail can also be a prompt in any language.
-			if !packages.rows.is_empty()
+			let question = line.ends_with(['?', ':']) || line.contains("? [");
+			if !question
+				&& !packages.rows.is_empty()
 				&& (status.is_some_and(|code| code != 0) || line.contains(": "))
 			{
 				if notes.len() < MAX_ROWS {
