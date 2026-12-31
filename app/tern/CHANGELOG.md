@@ -13,9 +13,9 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Changed
+### Fixed
 
-- File previews have evenly spaced header controls, with Close at the far right
+- File preview buttons were unevenly spaced, and Close could appear between other buttons instead of at the far right
 
 ## 1.1.0
 
