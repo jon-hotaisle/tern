@@ -3,7 +3,9 @@
 //! and memory (`uptime`, `free`, `vm_stat`, `sysctl vm.loadavg`), system
 //! identity (`uname -a`, `sw_vers`, `hostnamectl`, `lsb_release`),
 //! shell `history`, `cal` month grids and Homebrew (`brew
-//! list`/`outdated`/`info`/`search`/`install`).
+//! list`/`outdated`/`info`/`search`/`install`/`upgrade`).
+
+mod upgrade;
 
 use serde_json::json;
 use stencil_term::{Attrs, Lens, OutputLine};
@@ -1494,12 +1496,17 @@ fn month(title: &str, heads: &[&str], weeks: &[Vec<(String, bool)>]) -> Node {
 /// cards and install steps.
 fn brew(lines: &[OutputLine], status: Option<i32>, ctx: &Ctx) -> Option<Node> {
 	let texts: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
-	let texts = &texts[preamble(&texts)..];
 	let sub = ctx
 		.args
 		.iter()
 		.find(|a| !a.starts_with('-'))
 		.map_or_default(String::as_str);
+	if sub == "upgrade"
+		&& let Some(view) = upgrade::view(&texts, status)
+	{
+		return Some(view);
+	}
+	let texts = &texts[preamble(&texts)..];
 	match sub {
 		"list" | "ls" if ctx.args.iter().any(|a| a == "--versions") => brew_versions(texts),
 		"list" | "ls" | "search" => brew_names(texts),
@@ -2308,6 +2315,213 @@ mod tests {
 	}
 
 	#[test]
+	fn upgrade_tracks_packages_in_plan_order_across_terminal_redraws() {
+		let line = "brew upgrade";
+		let inv = Invocation { line, typed: line, cwd: None };
+		let cmd = Command::parse(&inv).unwrap();
+		let mut lens = open(&cmd).unwrap();
+		for l in testing::lines(
+			"==> Auto-updating Homebrew...\n==> Updated Homebrew from 7.0.24 to 7.0.25.\n==> \
+			 Downloading bottle manifests\n✔︎ Bottle Manifest mise (2026.12.23) Verified \
+			 15.2KB/15.2KB\n==> Would upgrade 2 outdated packages\nmise 2026.12.22 -> 2026.12.23 \
+			 (116.8MB)\nthaw@beta 3.1.0-rc.2 -> 3.1.0-rc.3\n==> Do you want to proceed with the \
+			 upgrade? [y/n]\n",
+		) {
+			lens.line(&l);
+		}
+		let v = lens.view().unwrap();
+		assert!(text(&v).ends_with("[y/n]"));
+		assert_eq!(cell(&v, 0, "Size").0, "116.8MB");
+		assert_eq!(cell(&v, 1, "Version").0, "3.1.0-rc.2 → 3.1.0-rc.3");
+		for (have, expected) in [("584.0KB", 0.005), ("58.4MB", 0.5)] {
+			lens.tail(testing::lines(&format!(
+				"==> Fetching downloads for: mise and thaw@beta\n✔︎ Cask thaw@beta (3.1.0-rc.3) \
+				 Downloaded 19.8MB/ 19.8MB\n⠹ Bottle mise (2026.12.23) #### Downloading \
+				 1MB/116.8MB\n⠋ Bottle mise (2026.12.23) ######## Downloading {have}/116.8MB\n"
+			)));
+			let v = lens.view().unwrap();
+			assert_eq!(rows(&v).len(), 2);
+			assert_eq!(cell(&v, 0, "Package").0, "mise");
+			assert_eq!(rows(&v)[0]["cells"]["status"]["meter"]["value"], expected);
+			assert_eq!(find(&v, "progress")[0]["p"]["value"], 0.5);
+			assert_eq!(cell(&v, 1, "Status").0, "Downloaded");
+			assert_eq!(cell(&v, 1, "Size").0, "19.8MB");
+			assert!(!text(&v).contains("[y/n]") && !text(&v).contains('#'));
+			assert!(text(&v).contains("7.0.25"));
+		}
+	}
+
+	#[test]
+	fn a_download_is_not_an_install_and_a_failed_upgrade_keeps_its_diagnostics() {
+		let v = run(
+			"brew upgrade",
+			"==> Fetching downloads for: jq and foo\n✔︎ Bottle jq (1.8) Downloaded 4MB/4MB\n✔︎ Formula \
+			 foo (1.0) Downloaded 1MB/1MB\n🍺  /opt/homebrew/Cellar/jq/1.8: 19 files, \
+			 1.4MB\nWarning: linking foo failed\nError: Permission denied\n/usr/local/bin/foo\n",
+		);
+		assert_eq!(cell(&v, 0, "Status").0, "Installed");
+		assert_eq!(cell(&v, 1, "Status").0, "Downloaded");
+		assert!(!text(&v).contains("Fetching downloads"));
+		assert!(text(&v).contains("linking foo failed"));
+		assert!(text(&v).contains("Permission denied"));
+		assert!(text(&v).ends_with("/usr/local/bin/foo"));
+	}
+
+	#[test]
+	fn upgrade_retains_tapped_packages_and_grouped_caveats() {
+		let v = run(
+			"brew upgrade",
+			"==> Upgrading 1 outdated package:\noven-sh/bun/bun 1.2.20 -> 1.2.21\n✔︎ Bottle bun \
+			 (1.2.21) Downloaded 5MB/5MB\n🍺  /opt/homebrew/Cellar/bun/1.2.21: 3 files, 5MB\n==> \
+			 Caveats\n==> bun\nRun bun completions\n==> postgresql@16\nbrew services restart \
+			 postgresql@16\n",
+		);
+		assert_eq!(rows(&v).len(), 1);
+		assert_eq!(cell(&v, 0, "Package").0, "oven-sh/bun/bun");
+		assert_eq!(cell(&v, 0, "Status").0, "Installed");
+		assert!(text(&v).contains("Run bun completions"));
+		assert!(text(&v).ends_with("brew services restart postgresql@16"));
+	}
+
+	#[test]
+	fn upgrade_receipts_do_not_require_the_default_install_badge() {
+		for badge in ["", "Done  ", "==> ", "/  "] {
+			let v = run(
+				"brew upgrade",
+				&format!(
+					"==> Upgrading 2 outdated packages:\njq 1.7 -> 1.8\nthaw@beta 1 -> \
+					 2\n{badge}/opt/homebrew/Cellar/jq/1.8: 19 files, 1.4MB\n{badge}thaw@beta was \
+					 successfully upgraded!\n"
+				),
+			);
+			assert_eq!(cell(&v, 0, "Status").0, "Installed");
+			assert_eq!(cell(&v, 1, "Status").0, "Installed");
+		}
+	}
+
+	#[test]
+	fn a_formula_receipt_does_not_mask_a_failed_cask_with_the_same_name() {
+		let v = run(
+			"brew upgrade",
+			"==> Fetching downloads for: transmission\n✔︎ Bottle transmission (4.0) Downloaded \
+			 5MB/5MB\n✘ Cask transmission (4.1) Failed\n/opt/homebrew/Cellar/transmission/4.0: 10 \
+			 files, 5MB\n",
+		);
+		assert_eq!(cell(&v, 0, "Status").0, "Installed");
+		assert_eq!(cell(&v, 1, "Status").0, "Failed");
+		assert_ne!(cell(&v, 0, "Package").0, cell(&v, 1, "Package").0);
+	}
+
+	#[test]
+	fn matching_tokens_follow_the_plan_even_when_the_cask_download_finishes_first() {
+		let v = run(
+			"brew upgrade",
+			"==> Would upgrade 2 outdated packages\ntransmission 3.00 -> 4.0\ntransmission 4.0 -> \
+			 4.1\n==> Fetching downloads for: transmission\n✘ Cask transmission (4.1) Failed\n✔︎ \
+			 Bottle transmission (4.0) Downloaded 5MB/5MB\n/opt/homebrew/Cellar/transmission/4.0: 10 \
+			 files, 5MB\n",
+		);
+		assert_eq!(cell(&v, 0, "Version").0, "3.00 → 4.0");
+		assert_eq!(cell(&v, 0, "Status").0, "Installed");
+		assert_eq!(cell(&v, 1, "Version").0, "4.0 → 4.1");
+		assert_eq!(cell(&v, 1, "Status").0, "Failed");
+	}
+
+	#[test]
+	fn upgrade_keeps_both_plan_entries_and_failed_manifests() {
+		let v = run(
+			"brew upgrade",
+			"==> Would upgrade 3 outdated packages\ntransmission 3.00 -> 4.0.6\ntransmission 4.0.5 \
+			 -> 4.0.6\njq 1.7 -> 1.8\n✘ Bottle Manifest jq (1.8) Failed\n",
+		);
+		assert_eq!(cell(&v, 0, "Version").0, "3.00 → 4.0.6");
+		assert_eq!(cell(&v, 1, "Version").0, "4.0.5 → 4.0.6");
+		assert!(text(&v).contains("Bottle Manifest jq (1.8) Failed"));
+	}
+
+	#[test]
+	fn downloads_without_a_plan_include_announced_packages_not_yet_started() {
+		let line = "brew upgrade";
+		let inv = Invocation { line, typed: line, cwd: None };
+		let mut lens = open(&Command::parse(&inv).unwrap()).unwrap();
+		lens.tail(testing::lines(
+			"==> Fetching downloads for: jq and foo\n✔︎ Bottle jq (1.8) Downloaded 4MB/4MB\n",
+		));
+		let v = lens.view().unwrap();
+		assert_eq!(find(&v, "progress")[0]["p"]["value"], 0.5);
+		lens.tail(testing::lines(
+			"==> Fetching downloads for: jq and foo\n✔︎ Bottle oniguruma (6) Downloaded 1MB/1MB\n✔︎ \
+			 Bottle jq (1.8) Downloaded 4MB/4MB\n",
+		));
+		assert_eq!(find(&lens.view().unwrap(), "progress")[0]["p"]["value"], 2.0 / 3.0);
+		lens.tail(testing::lines(
+			"==> Fetching downloads for: oven-sh/bun/bun and jq\n✔︎ Bottle bun (1.3) Downloaded \
+			 5MB/5MB\n✔︎ Bottle jq (1.8) Downloaded 4MB/4MB\n",
+		));
+		assert_eq!(find(&lens.view().unwrap(), "progress")[0]["p"]["value"], 1.0);
+		lens.tail(testing::lines(
+			"==> Fetching downloads for: custom/tap/transmission and other/apps/transmission\n✔︎ \
+			 Bottle transmission (4.0) Downloaded 5MB/5MB\n",
+		));
+		assert_eq!(find(&lens.view().unwrap(), "progress")[0]["p"]["value"], 0.5);
+	}
+
+	#[test]
+	fn installer_diagnostics_survive_a_following_homebrew_error() {
+		let v = run(
+			"brew upgrade",
+			"==> Auto-updated Homebrew.\nNo changes to formulae or casks.\n==> Fetching downloads \
+			 for: sample\n✔︎ Cask sample (2.0) Downloaded 4MB/4MB\n==> Running installer for \
+			 sample\nPassword:\nsudo: 3 incorrect password attempts\n/private/tmp/install.sh: line \
+			 12: /usr/local/bin/foo: Permission denied\nError: Failure while executing installer\n",
+		);
+		assert!(!text(&v).contains("No changes to formulae or casks"));
+		assert!(text(&v).contains("sudo: 3 incorrect password attempts"));
+		assert!(text(&v).contains("/usr/local/bin/foo: Permission denied"));
+		assert!(text(&v).contains("Error: Failure while executing installer"));
+	}
+
+	#[test]
+	fn an_already_cached_formula_gets_its_version_from_the_cellar() {
+		let v = run(
+			"brew upgrade",
+			"==> Fetching downloads for: jq\n/opt/homebrew/Cellar/jq/1.8.1: 19 files, 1.4MB\n",
+		);
+		assert_eq!(cell(&v, 0, "Version").0, "1.8.1");
+		assert_eq!(cell(&v, 0, "Status").0, "Installed");
+	}
+
+	#[test]
+	fn a_tapped_formula_receipt_finds_its_plan_row_next_to_a_failed_cask() {
+		for cask in ["transmission", "other/apps/transmission"] {
+			let v = run(
+				"brew upgrade",
+				&format!(
+					"==> Would upgrade 2 outdated packages\ncustom/tap/transmission 3.00 -> \
+					 4.0.6\n{cask} 4.0.5 -> 4.0.6\n✘ Cask transmission (4.0.6) \
+					 Failed\n/opt/homebrew/Cellar/transmission/4.0.6: 10 files, 5MB\n"
+				),
+			);
+			assert_eq!(rows(&v).len(), 2);
+			assert_eq!(cell(&v, 0, "Status").0, "Installed");
+			assert_eq!(cell(&v, 1, "Status").0, "Failed");
+		}
+	}
+
+	#[test]
+	fn a_cask_download_cannot_claim_an_identically_versioned_formula() {
+		let v = run(
+			"brew upgrade",
+			"==> Would upgrade 2 outdated packages\ntransmission 3.00 -> 4.0.6\ntransmission 4.0.5 \
+			 -> 4.0.6\n==> Fetching downloads for: transmission\n✘ Cask transmission (4.0.6) \
+			 Failed\n✔︎ Bottle transmission (4.0.6) Downloaded \
+			 5MB/5MB\n/opt/homebrew/Cellar/transmission/4.0.6: 10 files, 5MB\n",
+		);
+		assert_eq!(cell(&v, 0, "Status").0, "Installed");
+		assert_eq!(cell(&v, 1, "Status").0, "Failed");
+	}
+
+	#[test]
 	fn a_running_brew_shows_the_prompt_it_waits_on() {
 		let line = "brew upgrade";
 		let inv = Invocation { line, typed: line, cwd: Some(Path::new("/tmp")) };
@@ -2319,14 +2533,13 @@ mod tests {
 		// Not scrolled off yet, the last line unterminated: the live tail.
 		lens.tail(testing::lines("==> Upgrading jq\nProceed? [y/N] "));
 		let v = lens.view().expect("a live view");
-		let items = find(&v, "item");
-		let last = items.last().expect("the running step");
-		assert_eq!(text(&last["p"]["label"]), "Upgrading jq");
-		assert_eq!(text(&last["p"]["detail"]), "Proceed? [y/N]");
-		assert_eq!(last["p"]["tone"], "pending");
+		assert_eq!(cell(&v, 0, "Version").0, "1.7.1 → 1.8.1");
+		assert!(text(&v).ends_with("Upgrading jqProceed? [y/N]"));
+		lens.tail(testing::lines("==> Upgrading jq\n[sudo] password for me: "));
+		assert!(text(&lens.view().unwrap()).ends_with("[sudo] password for me:"));
 		// The tail goes at the finish: only delivered lines count.
 		lens.finish(1);
 		let v = lens.view().expect("a final view");
-		assert!(!text(&v).contains("Proceed?"), "{v}");
+		assert!(!text(&v).contains("password for me:"), "{v}");
 	}
 }
