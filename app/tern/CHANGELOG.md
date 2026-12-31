@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- File previews have evenly spaced header controls, with Close at the far right
+
 ## 1.1.0
 
 ### Added
