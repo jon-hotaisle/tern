@@ -1169,7 +1169,7 @@ fn label(ui: &mut Document, fld: NodeId, page: &Page) -> NodeId {
 
 /// The first element under `root` matching `selector`: a part of the
 /// phone's toolbar.
-#[cfg(native)]
+#[cfg(any(native, test))]
 fn part(ui: &Document, root: NodeId, selector: &str) -> Option<NodeId> {
 	ui.query_all_in(root, selector)
 		.ok()
