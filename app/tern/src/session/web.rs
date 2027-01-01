@@ -433,8 +433,9 @@ impl Session {
 		changed
 	}
 
-	/// A whole browser moves without reopening any page in another store.
-	/// Each private view brings its own store when reparented.
+	/// A one-page grip works like dragging its tab between regular profiles.
+	/// Never reopen a private page or a group of background pages in a
+	/// different store by dragging a pane.
 	pub fn can_combine_browsers(&self, from: u64, to: u64) -> bool {
 		let Some(src) = self.pane(from).and_then(Pane::tabs) else {
 			return false;
@@ -442,7 +443,11 @@ impl Session {
 		let Some(dst) = self.pane(to).and_then(Pane::page) else {
 			return false;
 		};
-		host_of(from) == host_of(to) && src.iter().all(|(_, page)| page.profile == dst.profile)
+		host_of(from) == host_of(to)
+			&& (src.iter().all(|(_, page)| page.profile == dst.profile)
+				|| (src.len() == 1
+					&& src.shown().profile != WebProfile::Private
+					&& dst.profile != WebProfile::Private))
 	}
 
 	/// Moves one tab or a whole browser into the gap at `at`. The window
@@ -464,7 +469,7 @@ impl Session {
 		let (src, dst) = (src.tabs_mut()?, dst.tabs_mut()?);
 		let same_host = host_of(from) == host_of(to);
 		let count = src.len();
-		if let Some(key) = key {
+		if let Some(key) = key.or_else(|| (count == 1).then(|| src.shown_key())) {
 			let (new, live) = src.transfer(key, dst, at, same_host)?;
 			if live {
 				adopt(key, new);

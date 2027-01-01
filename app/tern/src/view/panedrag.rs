@@ -21,7 +21,8 @@
 //! panes fly to their new slots (`stage`'s motion). Tabs in the tab bar
 //! and the vertical tab list accept
 //! it too ([`attach_tab`]): the pane moves into that tab, in any session.
-//! On another browser's tab strip a browser grip moves all its tabs instead.
+//! On another browser a browser grip moves its tabs instead, unless Shift
+//! was held when picking up the grip.
 //! A drag that rests on another tab for [`SPRING_MS`] opens that tab under
 //! it, so what is dragged can land on a place of its choosing there.
 //! A Workplane and what lies on it take a drag their own way
@@ -139,30 +140,38 @@ pub struct Hover {
 /// The drag state.
 #[derive(Debug, Default)]
 pub struct PaneDrag {
-	/// A pressed handle: what it picks up and where the press started.
-	press:    Option<(Dragged, Arm)>,
+	/// What the handle picks up, where the press started and whether
+	/// Shift was held. The system's eventual drop carries no modifiers.
+	press:       Option<(Dragged, Arm, bool)>,
+	/// Shift-grip rearranges the layout even between browsers.
+	layout_only: bool,
 	/// What is being dragged.
-	dragging: Option<Dragged>,
+	dragging:    Option<Dragged>,
 	/// Where it would land.
-	hover:    Option<Hover>,
+	hover:       Option<Hover>,
 	/// The browser pane and strip marker receiving a whole browser.
-	tab_gap:  Option<(u64, NodeId)>,
+	tab_gap:     Option<(u64, NodeId)>,
 	/// `.tn-drop`, the overlay.
-	overlay:  NodeId,
+	overlay:     NodeId,
 	/// The overlay's label.
-	label:    NodeId,
+	label:       NodeId,
 	/// The pane the overlay shows dropped files landing on.
-	files_on: Option<u64>,
+	files_on:    Option<u64>,
 	/// The Workplane, or the card on one, the overlay shows a landing on.
-	on_plane: Option<u64>,
+	on_plane:    Option<u64>,
 	/// The tab the drag rests on (its stable id), and since when (app ms).
-	resting:  Option<(u64, f64)>,
+	resting:     Option<(u64, f64)>,
 }
 
 impl PaneDrag {
 	/// What is being dragged.
 	pub const fn dragging(&self) -> Option<Dragged> {
 		self.dragging
+	}
+
+	/// Whether the user asked to rearrange the layout instead of joining tabs.
+	pub const fn layout_only(&self) -> bool {
+		self.layout_only
 	}
 
 	/// Where it would land.
@@ -537,20 +546,22 @@ pub fn middle_close(app: &mut Tern, pane: u64, ev: &mut Event) -> bool {
 /// drag of `dragged`.
 pub fn arm(app: &mut Tern, dragged: Dragged, ev: &Event) {
 	if ev.button == PointerButton::Primary && !ev.mods.secondary {
-		app.pane_drag.press = Some((dragged, Arm::new(Vec2::new(ev.x, ev.y), THRESHOLD, Axis::Both)));
+		let arm = Arm::new(Vec2::new(ev.x, ev.y), THRESHOLD, Axis::Both);
+		app.pane_drag.press = Some((dragged, arm, ev.mods.shift));
 	}
 }
 
 /// Past the threshold, an armed press starts the system drag.
 fn pointermove_at(app: &mut Tern, x: f32, y: f32) {
 	let _span = tracing::trace_span!("pane_drag").entered();
-	let Some((dragged, arm)) = &mut app.pane_drag.press else {
+	let Some((dragged, arm, shift)) = &mut app.pane_drag.press else {
 		return;
 	};
 	if !arm.advance(Vec2::new(x, y)) {
 		return;
 	}
 	let dragged = *dragged;
+	app.pane_drag.layout_only = *shift;
 	app.pane_drag.press = None;
 	app.edited();
 	start(app, dragged);
@@ -972,6 +983,7 @@ pub fn clear(app: &mut Tern) {
 		}
 	}
 	app.pane_drag.press = None;
+	app.pane_drag.layout_only = false;
 	let html = app.ui.root();
 	app.ui.remove_class(html, "tn-dragging");
 }

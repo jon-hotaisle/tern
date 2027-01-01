@@ -583,8 +583,8 @@ pub enum BrowserAction {
 	/// ([`Tabs::edit`]) and show the result.
 	EditTabs(TabEdit),
 	/// The user dragged tab `tab` of this view onto another view allowing
-	/// transfers ([`BrowserView::allow_transfers`]): into a gap of its strip,
-	/// or onto its toolbar while it shows one page. Hosts move the tab
+	/// transfers ([`BrowserView::allow_transfers`]): into a gap on its strip
+	/// or after its last tab anywhere else in the view. Hosts move the tab
 	/// ([`Tabs::transfer`]), and its live page with [`Browser::adopt`] when
 	/// it goes whole, then show both views' tabs.
 	Transfer {
@@ -744,7 +744,8 @@ pub const BROWSER_SHEET: Sheet = sheet!("kit-browser.css", "../../styles/kit-bro
 pub struct BrowserView {
 	/// `.kit-web`.
 	root:          NodeId,
-	/// `.kit-web-tabs`: the tab strip, shown with two tabs or more.
+	/// `.kit-web-tabs`: the tab strip, shown with multiple tabs or a transfer
+	/// peer.
 	strip:         NodeId,
 	/// The strip's + button, after its tabs.
 	strip_add:     NodeId,
@@ -1285,10 +1286,9 @@ impl BrowserView {
 		}
 	}
 
-	/// Lets tabs move between this view and other views that allow it
-	/// (hosts showing two side by side): a tab dragged off the strip
-	/// onto another's strip, or onto the toolbar of one showing a single
-	/// page, goes there ([`BrowserAction::Transfer`]).
+	/// Lets tabs move between this view and other views that allow it.
+	/// A tab dragged off the strip onto another view goes there
+	/// ([`BrowserAction::Transfer`]).
 	pub fn allow_transfers(&mut self, ui: &mut Document, transfers: TabTransfers) {
 		if self.transfers != transfers {
 			self.transfers = transfers;
@@ -1299,12 +1299,11 @@ impl BrowserView {
 		}
 	}
 
-	/// The insertion gap and its marker for a tab or group dropped over
-	/// `hit` on this strip. Hit detection is independent of eligibility:
-	/// hosts must also be able to refuse a drop on a visible strip.
-	pub fn tab_gap(&self, doc: &Document, hit: NodeId, x: f32) -> Option<(usize, NodeId)> {
+	/// Where to insert a tab or group dropped on this view. The strip
+	/// picks a gap; over the page or toolbar the + marks an append.
+	pub fn tab_gap(&self, doc: &Document, hit: NodeId, x: f32) -> (usize, NodeId) {
 		if doc.closest(hit, ".kit-web-tabs") != Some(self.strip) {
-			return None;
+			return (self.views.len(), self.strip_add);
 		}
 		let at = self
 			.views
@@ -1314,7 +1313,7 @@ impl BrowserView {
 				x < r.x + r.w / 2.0
 			})
 			.unwrap_or(self.views.len());
-		Some((at, self.views.get(at).map_or(self.strip_add, |t| t.head)))
+		(at, self.views.get(at).map_or(self.strip_add, |t| t.head))
 	}
 
 	/// Shows the profile button for the store the pages keep their data in,
@@ -2415,33 +2414,19 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 	}
 }
 
-/// Where a tab dragged out of view `root` lands under the pointer (hit
-/// tested: the capture holds the events): another view allowing transfers,
-/// the gap in its strip and the strip element after the gap, or, over the
-/// toolbar of one showing a single tab, its end and that toolbar.
+/// The source strip holds pointer capture, so hit-test for the receiving
+/// view and use the same insertion point as a whole group of tabs.
 fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usize, NodeId)> {
 	let hit = doc.hit_test(ev.x, ev.y)?;
-	let part = doc
-		.closest(hit, ".kit-web-tabs")
-		.or_else(|| doc.closest(hit, ".kit-web-bar"))?;
-	let to = doc.parent(part).filter(|&node| node != root)?;
+	let to = doc.closest(hit, ".kit-web").filter(|&node| node != root)?;
 	let view = view_ref(doc, to).filter(|view| view.transfers != TabTransfers::Off)?;
-	if part == view.bar {
-		return (view.tabs.len() == 1).then_some((to, 1, view.bar));
-	}
-	let (at, marker) = view.tab_gap(doc, hit, ev.x)?;
+	let (at, marker) = view.tab_gap(doc, hit, ev.x);
 	Some((to, at, marker))
 }
 
-/// Marks the insertion point from [`BrowserView::tab_gap`] or the
-/// receiving toolbar: the strip makes room, a toolbar lights up.
+/// Makes room at the insertion point from [`BrowserView::tab_gap`].
 pub fn mark_drop(doc: &mut Document, node: NodeId, on: bool) {
-	let class = if doc.has_class(node, "kit-web-bar") {
-		"drop-into"
-	} else {
-		"drop-before"
-	};
-	doc.toggle_class(node, class, on);
+	doc.toggle_class(node, "drop-before", on);
 }
 
 /// The pointer moving over the view's strip with a tab pressed: past

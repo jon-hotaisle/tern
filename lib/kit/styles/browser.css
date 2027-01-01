@@ -221,6 +221,10 @@
 			color: var(--t1);
 			background: var(--fill-3);
 		}
+		&.drop-before {
+			color: var(--accent);
+			background: var(--accent-tint);
+		}
 	}
 	.kit-web-bar {
 		flex: none;
@@ -231,10 +235,6 @@
 		padding: 0 8px;
 		background: var(--bg-4);
 		box-shadow: inset 0 -1px 0 var(--l1);
-		/* a tab dragged from another view would land here (one page, no strip) */
-		&.drop-into {
-			background-image: linear-gradient(var(--accent-tint), var(--accent-tint));
-		}
 		/* Chrome's round buttons and icons */
 		.kit-web-btn {
 			width: 30px;

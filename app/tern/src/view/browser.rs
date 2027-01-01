@@ -353,8 +353,8 @@ fn accepts_group(app: &Tern, from: u64, to: u64) -> bool {
 			.is_some_and(|target| super::guard::locked(app, target).is_none())
 }
 
-/// A browser strip owns even an incompatible browser drop. Only a drop
-/// outside the strip should fall through to rearranging the panes.
+/// Refuse an incompatible browser drop rather than accidentally swapping
+/// or splitting the panes.
 #[derive(Clone, Copy)]
 pub(super) enum StripDrop {
 	Blocked,
@@ -362,14 +362,14 @@ pub(super) enum StripDrop {
 }
 
 pub(super) fn pane_gap(app: &Tern, from: u64, to: u64, ev: &Event) -> Option<StripDrop> {
-	// A parked card is dealt onto the layout, never a browser grip.
-	if app.session.parked(from) {
+	// A parked card and a Shift-drag are always layout operations.
+	if app.session.parked(from) || app.pane_drag.layout_only() {
 		return None;
 	}
 	app.session.pane(from)?.tabs()?;
 	let dst = web(app, to)?.view(&app.ui)?;
-	let (at, marker) = dst.tab_gap(&app.ui, ev.target, ev.x)?;
 	Some(if accepts_group(app, from, to) {
+		let (at, marker) = dst.tab_gap(&app.ui, ev.target, ev.x);
 		StripDrop::Gap(at, marker)
 	} else {
 		StripDrop::Blocked
@@ -413,7 +413,7 @@ fn transfers(app: &Tern, id: u64) -> stencil_kit::browser::TabTransfers {
 		.pane_drag
 		.dragging()
 		.and_then(|d| d.pane())
-		.is_some_and(|from| accepts_group(app, from, id))
+		.is_some_and(|from| !app.pane_drag.layout_only() && accepts_group(app, from, id))
 	{
 		Receive
 	} else {
@@ -1688,6 +1688,63 @@ mod tests {
 	}
 
 	#[test]
+	fn a_lower_tab_or_grip_can_drop_on_the_page_of_a_tabbed_browser_above() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+		for (grip, shift) in [(false, false), (true, false), (true, true)] {
+			let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+			app.ui.set_viewport(960.0, 1100.0, 1.0);
+			let to = app.session.new_browser("https://a.example/", Where::Tab);
+			let profile = WebProfile::Named("work".into());
+			app.session.set_page_profile(to, profile.clone());
+			app.session.open_web_tab(to, "https://b.example/", 0);
+			let from = app
+				.session
+				.new_browser("http://localhost:4188/models/trellis-3", Where::Below);
+			app.render();
+			app.ui.update(1000.0);
+			let src = app.stage.pane_root(from).unwrap();
+			let dst = web(&app, to).unwrap();
+			let handle = part(&app.ui, src, if grip { ".tn-grip" } else { ".kit-web-tab" }).unwrap();
+			let start = app.ui.rect(handle).raw().center();
+			let end = app.ui.rect(dst.page(&app.ui).unwrap()).raw().center();
+			assert!(start.y > end.y);
+			let pointer = Pointer::MOUSE;
+			let button = PointerButton::Primary;
+			let mods = Modifiers { shift, ..Modifiers::default() };
+			let input = |app: &mut Tern, event| {
+				app.ui.handle_input(event);
+				app.drain_deferred();
+			};
+			let (x, y) = start.into();
+			input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+			input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+			input(&mut app, InputEvent::PointerMove { x, y: y - 16.0, pointer, mods });
+			if grip {
+				app.ui.drag_inside();
+			}
+			let (x, y) = end.into();
+			input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+			let plus = part(&app.ui, dst.root(), ".kit-web-new").unwrap();
+			assert_eq!(app.ui.has_class(plus, "drop-before"), !shift);
+			input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+			assert!(!app.ui.has_class(plus, "drop-before"));
+			let tabs = app.session.pane(to).unwrap().tabs().unwrap();
+			if shift {
+				assert_eq!(tabs.len(), 2);
+				app.ui.update(2000.0);
+				assert!(app.ui.rect(src).raw().y < app.ui.rect(dst.root()).raw().y);
+			} else {
+				assert!(app.session.pane(from).is_none());
+				assert_eq!(app.session.focus_id(), Some(to));
+				assert_eq!(tabs.shown_index(), 2);
+				assert_eq!(tabs.shown().url, "http://localhost:4188/models/trellis-3");
+				assert_eq!(tabs.shown().profile, profile);
+			}
+		}
+	}
+
+	#[test]
 	fn an_individual_tab_can_land_under_the_tablet_grip() {
 		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
 
@@ -1889,14 +1946,6 @@ mod tests {
 			.pages()
 			.map(|(_, el)| el)
 			.collect();
-		let field = dst.field();
-		let x = app.ui.rect(field).raw().center().x;
-		assert!(
-			dst.view(&app.ui)
-				.unwrap()
-				.tab_gap(&app.ui, field, x)
-				.is_none()
-		);
 		let head = part(&app.ui, dst.root(), ".kit-web-tab").unwrap();
 		let r = app.ui.rect(head).raw();
 		let (x, y) = (r.x + r.w / 4.0, r.center().y);
