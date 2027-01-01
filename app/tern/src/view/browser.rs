@@ -376,12 +376,25 @@ pub(super) fn pane_gap(app: &Tern, from: u64, to: u64, ev: &Event) -> Option<Str
 	})
 }
 
+/// A protected pane can still give up a tab if another one will remain.
+fn can_give_tab(app: &Tern, id: u64) -> bool {
+	app.session
+		.pane(id)
+		.and_then(Pane::tabs)
+		.is_some_and(|tabs| tabs.len() > 1)
+		|| retirement_target(app, id)
+			.is_some_and(|target| super::guard::locked(app, target).is_none())
+}
+
 fn transfers(app: &Tern, id: u64) -> bool {
 	!app.automation.drives(id)
 		&& app.stage.laid().is_some_and(|(_, panes)| {
 			panes.iter().any(|&(p, _)| p == id)
 				&& (panes.iter().any(|&(p, _)| {
-					p != id && app.stage.registered::<Browser>(p).is_some() && !app.automation.drives(p)
+					p != id
+						&& app.stage.registered::<Browser>(p).is_some()
+						&& !app.automation.drives(p)
+						&& (can_give_tab(app, id) || can_give_tab(app, p))
 				}) || app
 					.pane_drag
 					.dragging()
@@ -1926,6 +1939,8 @@ mod tests {
 		let space = app.session.space;
 		app.session.set_locked(space, true);
 		assert!(!accepts_group(&app, from, to));
+		assert!(!transfers(&app, from));
+		assert!(!transfers(&app, to));
 		move_tabs(&mut app, from, Some(0), to, 0);
 		assert!(app.session.pane(from).is_some());
 		app.session.set_locked(space, false);

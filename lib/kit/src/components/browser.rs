@@ -692,6 +692,15 @@ impl Browser {
 			from.with(ui, |ui, source| {
 				let at = source.views.iter().position(|tab| tab.key == key)?;
 				let mut tab = source.views.remove(at);
+				// A view mounted after this icon loaded missed the host's
+				// broadcast. An idle background page may never send it again.
+				if let Some(page) = source.tabs.get(key)
+					&& !page.icon.is_empty()
+					&& !target.icons.contains_key(&page.icon)
+					&& let Some(image) = source.icons.get(&page.icon)
+				{
+					target.icons.insert(page.icon.clone(), image.clone());
+				}
 				tab.key = new;
 				ui.set_state(tab.el, TabOwner(target.root, new));
 				ui.append(target.pages, tab.el);
@@ -3729,9 +3738,13 @@ mod tests {
 		ui.set_viewport(900.0, 600.0, 1.0);
 		let body = ui.body();
 		let mut from_tabs = Tabs::new(Page::new(String::from("https://a.dev/")));
-		let b = from_tabs.open(Page::new(String::from("https://b.dev/")), None);
+		let icon = "https://b.dev/favicon.ico";
+		let image = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>";
+		let b = from_tabs
+			.open(Page { icon: icon.into(), ..Page::new(String::from("https://b.dev/")) }, None);
 		let mut to_tabs = Tabs::new(Page::new(String::from("https://c.dev/")));
 		let from = BrowserView::mount(&mut ui, body, from_tabs.clone());
+		from.with(&mut ui, |ui, view| view.show_icon(ui, icon, Some(image)));
 		let to = BrowserView::mount(&mut ui, body, to_tabs.clone());
 		ui.update(0.0);
 		let page = from.page(&ui).expect("b shows");
@@ -3744,6 +3757,7 @@ mod tests {
 		to.with(&mut ui, |ui, view| view.show(ui, &to_tabs));
 		ui.update(0.0);
 		assert_eq!(to.page(&ui), Some(page), "the same element, so the same web view");
+		assert_eq!(to.view(&ui).and_then(|v| v.icon_of(v.tabs().shown())), Some(image));
 		assert_eq!(ui.web_slot(page).map(|s| s.url.as_str()), Some("https://b.dev/"));
 		let left = from.page(&ui).expect("a shows");
 		assert_eq!(ui.web_slot(left).map(|s| s.url.as_str()), Some("https://a.dev/"));
