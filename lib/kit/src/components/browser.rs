@@ -1277,9 +1277,10 @@ impl BrowserView {
 	}
 
 	/// The insertion gap and its marker for a tab or group dropped over
-	/// `hit` on this strip. Hosts dragging whole views use the same gaps.
+	/// `hit` on this strip. Hit detection is independent of eligibility:
+	/// hosts must also be able to refuse a drop on a visible strip.
 	pub fn tab_gap(&self, doc: &Document, hit: NodeId, x: f32) -> Option<(usize, NodeId)> {
-		if !self.transfers || doc.closest(hit, ".kit-web-tabs") != Some(self.strip) {
+		if doc.closest(hit, ".kit-web-tabs") != Some(self.strip) {
 			return None;
 		}
 		let at = self

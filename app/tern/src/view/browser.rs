@@ -1657,7 +1657,7 @@ mod tests {
 		app.render();
 		app.ui.update(1500.0);
 		let [src, dst] = [from, to].map(|id| web(&app, id).unwrap().root());
-		let bounds = |app: &Tern| [src, dst].map(|node| app.ui.rect(node).raw());
+		let bounds = |app: &Tern| [src, dst].map(|node| app.ui.rect_now(node).raw());
 		let before = bounds(&app);
 		panedrag::begin(&mut app, Dragged::Pane(from));
 		let tab = part(&app.ui, dst, ".kit-web-tab").unwrap();
@@ -1681,6 +1681,53 @@ mod tests {
 		app.ui.update(2000.0);
 		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 1);
 		assert_eq!(bounds(&app), before);
+	}
+
+	#[test]
+	fn an_incompatible_strip_in_another_tern_tab_refuses_the_grip() {
+		use stencil_ui::{DragOps, InputEvent, Modifiers};
+
+		use super::super::panedrag::{self, Dragged};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let to = app.session.new_browser("https://dest.example/", Where::Tab);
+		app.session.edit_tabs(to, TabEdit::New);
+		app.render();
+		app.ui.update(1000.0);
+		let from = app
+			.session
+			.new_browser("https://source.example/", Where::Tab);
+		app.session.set_page_profile(from, WebProfile::Private);
+		app.render();
+		app.ui.update(2000.0);
+		let original = app.session.tab_of(from).unwrap();
+		panedrag::begin(&mut app, Dragged::Pane(from));
+		let target = app.session.tab_of(to).unwrap();
+		super::super::tabbar::select(&mut app, target);
+		app.ui.update(3000.0);
+		super::super::stage::tick(&mut app);
+		app.ui.update(3000.0);
+		let tab = part(&app.ui, web(&app, to).unwrap().root(), ".kit-web-tab").unwrap();
+		let pos = app.ui.rect(tab).raw().center();
+		let (x, y) = (pos.x, pos.y);
+		let data =
+			DragData { text: Some(format!("{}{from}", panedrag::PAYLOAD)), ..Default::default() };
+		app.ui.handle_input(InputEvent::DragEnter {
+			x,
+			y,
+			kinds: data.kinds(),
+			allowed: DragOps::MOVE,
+			mods: Modifiers::default(),
+		});
+		app.drain_deferred();
+		assert!(app.pane_drag.hover().is_none());
+		app.ui
+			.handle_input(InputEvent::Drop { x, y, data, op: DropOp::Move });
+		app.drain_deferred();
+		assert_eq!(app.session.tab_of(from), Some(original));
+		assert_eq!(app.session.tab_of(to), Some(target));
+		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 2);
 	}
 
 	#[test]
