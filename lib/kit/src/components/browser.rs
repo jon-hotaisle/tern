@@ -2520,6 +2520,24 @@ fn drag_tab(doc: &mut Document, root: NodeId, ev: &Event) {
 	});
 }
 
+/// Cancel a captured tab drag before the focused page handles Escape.
+pub fn cancel_tab_drag(doc: &mut Document) -> bool {
+	let Some(root) = doc
+		.input()
+		.press_target()
+		.filter(|&target| doc.contains(target))
+		.and_then(|target| doc.closest(target, ".kit-web"))
+	else {
+		return false;
+	};
+	if !view_ref(doc, root).is_some_and(|view| view.drag.is_some()) {
+		return false;
+	}
+	drop_tab(doc, root, None);
+	doc.release_pointer_capture();
+	true
+}
+
 /// The press on a tab of the view's strip ended: a dragged tab settles
 /// into its place.
 fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {

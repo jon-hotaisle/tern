@@ -281,6 +281,12 @@ pub fn attach_pane(ui: &mut Document, root: NodeId, pane: u64) {
 			// without a landing there, a block alone in its tab) holds
 			// until its answer to this one ([`over_pane`]).
 			let op = match doc.state::<DropAnswer>(root) {
+				_ if doc
+					.state::<super::browser::BlockedGroup>(root)
+					.is_some_and(|blocked| dragged == Dragged::Pane(blocked.0)) =>
+				{
+					None
+				},
 				Some(&DropAnswer(op)) => op,
 				None => {
 					(dragged != Dragged::Pane(pane) && !doc.has_class(root, "pip")).then(|| dragged.op())
@@ -611,6 +617,9 @@ pub fn begin(app: &mut Tern, dragged: Dragged) {
 	let Dragged::Pane(pane) = dragged else {
 		return;
 	};
+	if app.session.pane(pane).and_then(|p| p.page()).is_some() {
+		super::browser::refresh_transfers(app);
+	}
 	let html = app.ui.root();
 	app.ui.add_class(html, "tn-dragging");
 	super::park::dragging(app, pane, true);

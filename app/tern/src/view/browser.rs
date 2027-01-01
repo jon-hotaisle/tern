@@ -362,18 +362,36 @@ pub(super) enum StripDrop {
 	Gap(usize, NodeId),
 }
 
-pub(super) fn pane_gap(app: &Tern, from: u64, to: u64, ev: &Event) -> Option<StripDrop> {
-	// Cards, Glimpses and Workplane tiles keep their own landing rules.
-	if app.pane_drag.layout_only() {
+/// `None` leaves the gesture to the layout (cards, Glimpses and Workplane).
+fn group_drop(app: &Tern, from: u64, to: u64) -> Option<bool> {
+	if app.pane_drag.layout_only() || app.session.parked(from) || app.session.is_glimpse(from) {
 		return None;
 	}
 	app.session.pane(from)?.tabs()?;
-	let dst = web(app, to)?.view(&app.ui)?;
 	split_peers(app, to)?;
-	if app.session.parked(from) || app.session.is_glimpse(from) {
-		return None;
+	Some(accepts_group(app, from, to))
+}
+
+/// Record compatibility before the first drag event, which must answer
+/// the OS synchronously. Recheck it at drop time.
+pub(super) struct BlockedGroup(pub(super) u64);
+
+fn blocked_group(app: &Tern, to: u64) -> Option<BlockedGroup> {
+	let from = app.pane_drag.dragging()?.pane()?;
+	(!group_drop(app, from, to)?).then_some(BlockedGroup(from))
+}
+
+fn track_group_drop(ui: &mut Document, root: NodeId, blocked: Option<BlockedGroup>) {
+	if let Some(blocked) = blocked {
+		ui.set_state(root, blocked);
+	} else {
+		let _ = ui.take_state::<BlockedGroup>(root);
 	}
-	Some(if accepts_group(app, from, to) {
+}
+
+pub(super) fn pane_gap(app: &Tern, from: u64, to: u64, ev: &Event) -> Option<StripDrop> {
+	let dst = web(app, to)?.view(&app.ui)?;
+	Some(if group_drop(app, from, to)? {
 		let (at, marker) = dst.tab_gap(&app.ui, ev.target, ev.x);
 		StripDrop::Gap(at, marker)
 	} else {
@@ -438,6 +456,10 @@ fn transfers(app: &Tern, id: u64) -> stencil_kit::browser::TabTransfers {
 pub(super) fn refresh_transfers(app: &mut Tern) {
 	for (id, &web) in app.stage.registered_entries::<Browser>() {
 		let on = transfers(app, id);
+		if let Some(root) = app.stage.pane_root(id) {
+			let blocked = blocked_group(app, id);
+			track_group_drop(&mut app.ui, root, blocked);
+		}
 		web.with(&mut app.ui, |ui, view| view.allow_transfers(ui, on));
 	}
 }
@@ -682,6 +704,12 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 /// out of sight too: a page pointed elsewhere in a tab not shown, or a PiP
 /// not placed, still loads.
 fn sync_page(app: &mut Tern, id: u64) {
+	if app.pane_drag.dragging().is_some()
+		&& let Some(root) = app.stage.pane_root(id)
+	{
+		let blocked = blocked_group(app, id);
+		track_group_drop(&mut app.ui, root, blocked);
+	}
 	let transfers = transfers(app, id);
 	let Tern { ui, stage, session, .. } = app;
 	let (Some(&web), Some(tabs)) =
@@ -1703,7 +1731,9 @@ mod tests {
 	fn a_lower_tab_or_grip_can_drop_on_the_page_of_a_tabbed_browser_above() {
 		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
 
-		for (grip, shift) in [(false, false), (true, false), (true, true)] {
+		for (grip, shift, cancel) in
+			[(false, false, false), (true, false, false), (true, true, false), (false, false, true)]
+		{
 			let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 			app.ui.set_viewport(960.0, 1100.0, 1.0);
 			let to = app.session.new_browser("https://a.example/", Where::Tab);
@@ -1739,10 +1769,22 @@ mod tests {
 			input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
 			let plus = part(&app.ui, dst.root(), ".kit-web-new").unwrap();
 			assert_eq!(app.ui.has_class(plus, "drop-before"), !shift);
+			if cancel {
+				input(&mut app, InputEvent::KeyDown {
+					key: stencil_ui::Key::Escape,
+					mods,
+					repeat: false,
+					physical: Default::default(),
+				});
+				assert!(!app.ui.has_class(plus, "drop-before"));
+			}
 			input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 			assert!(!app.ui.has_class(plus, "drop-before"));
 			let tabs = app.session.pane(to).unwrap().tabs().unwrap();
-			if shift {
+			if cancel {
+				assert_eq!(tabs.len(), 2);
+				assert!(app.session.pane(from).is_some());
+			} else if shift {
 				assert_eq!(tabs.len(), 2);
 				app.ui.update(2000.0);
 				assert!(app.ui.rect(src).raw().y < app.ui.rect(dst.root()).raw().y);
@@ -1811,6 +1853,7 @@ mod tests {
 			allowed: DragOps::MOVE,
 			mods: Modifiers::default(),
 		});
+		assert_eq!(app.ui.input().drop_operation(), None);
 		app.drain_deferred();
 		assert!(app.pane_drag.hover().is_none());
 		assert!(!app.ui.has_class(tab, "drop-before"));
