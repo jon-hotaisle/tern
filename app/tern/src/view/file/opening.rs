@@ -252,7 +252,7 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 		let route = Route {
 			epoch,
 			mode,
-			page: page && !matches!(mode, Some(Mode::Text | Mode::Hex)),
+			page: page && !matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex)),
 			how: open.how,
 			at_line: open.line.is_some(),
 			origin,

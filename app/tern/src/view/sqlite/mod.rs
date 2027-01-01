@@ -2471,6 +2471,17 @@ fn sync(app: &mut Tern, id: u64) {
 	dialogs::sync(ui, view, block, settings);
 }
 
+/// Trust the host's open result: a SQLite database named .json stays a
+/// database.
+fn offers_text(view: &SqliteView, block: &SqliteBlock) -> bool {
+	view.status.data_file
+		&& block
+			.target
+			.path()
+			.and_then(stencil_filetype::FileType::from_path)
+			.is_some_and(|ty| ty.is_text() && stencil_db::format::for_type(ty).is_some())
+}
+
 /// The header, the containers and the state card.
 fn sync_chrome(
 	ui: &mut Document,
@@ -2542,14 +2553,7 @@ fn sync_chrome(
 		sheet_focused: view.in_sheet(ui),
 		sheet_width: block.sheet_width,
 		log_open: block.log_open,
-		// A SQLite database named .json stays a database: trust the host's open
-		// result.
-		show_view_switch: status.data_file
-			&& block
-				.target
-				.path()
-				.and_then(stencil_filetype::FileType::from_path)
-				.is_some_and(|ty| ty.is_text() && stencil_db::format::for_type(ty).is_some()),
+		show_view_switch: offers_text(view, block),
 		state_card,
 	};
 	ui.patch_component::<SqlitePane>(view.root, props);
