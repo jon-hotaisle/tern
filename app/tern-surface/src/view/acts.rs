@@ -765,6 +765,11 @@ pub(super) fn drag_link(st: &mut State, ui: &mut stencil_ui::Document, ev: &mut 
 	let url = press.url;
 	let data = DragData { text: Some(url.clone()), urls: vec![url], ..DragData::default() };
 	ui.start_drag(data, None, DragOps::COPY.with(DropOp::Link));
+	// The native WebView2 child would handle an OLE drop itself, even
+	// pasting the address into an input instead of navigating the pane.
+	if cfg!(windows) {
+		ui.drag_inside();
+	}
 }
 
 impl State {
