@@ -1765,7 +1765,7 @@ mod tests {
 		let dst = web(&app, to).unwrap();
 		let strip = part(&app.ui, dst.root(), ".kit-web-tabs").unwrap();
 		let plus = part(&app.ui, dst.root(), ".kit-web-new").unwrap();
-		let last = part(&app.ui, dst.root(), ".kit-web-tab.on").unwrap();
+		let first = part(&app.ui, dst.root(), ".kit-web-tab").unwrap();
 		app.ui.set_scroll(strip, 0.0, 0.0);
 		panedrag::begin(&mut app, Dragged::Pane(from));
 		let data =
@@ -1781,19 +1781,20 @@ mod tests {
 		app.ui
 			.handle_input(InputEvent::DragEnter { x, y, kinds: data.kinds(), allowed, mods });
 		app.drain_deferred();
-		assert!(app.ui.rect(plus).raw().right() <= app.ui.rect(strip).raw().right());
-		let end = app.ui.node(strip).scroll.x;
-		assert!(end > 0.0);
-		let r = app.ui.rect(last).raw();
+		assert!(app.ui.rect(plus).raw().right() > app.ui.rect(strip).raw().right());
+		assert!(app.ui.has_class(strip, "drop-before"));
+		assert_eq!(app.ui.node(strip).scroll.x, 0.0);
+		let r = app.ui.rect(first).raw();
 		let (x, y) = (r.x + r.w / 4.0, r.center().y);
 		app.ui
 			.handle_input(InputEvent::DragOver { x, y, allowed, mods });
 		app.drain_deferred();
-		assert!(app.ui.has_class(last, "drop-before"));
-		assert_eq!(app.ui.node(strip).scroll.x, end);
+		assert!(!app.ui.has_class(strip, "drop-before"));
+		assert!(app.ui.has_class(first, "drop-before"));
+		assert_eq!(app.ui.node(strip).scroll.x, 0.0);
 		app.ui.handle_input(InputEvent::DragLeave);
 		app.drain_deferred();
-		assert_eq!(app.ui.node(strip).scroll.x, 0.0);
+		assert!(!app.ui.has_class(first, "drop-before"));
 	}
 
 	#[test]

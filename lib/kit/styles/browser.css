@@ -30,6 +30,10 @@
 		padding: 0 10px;
 		background: var(--bg-2);
 		user-select: none;
+		/* Append feedback when the new tab button is beyond the viewport. */
+		&.drop-before {
+			background: var(--bg-4);
+		}
 		/* Make room at the insertion gap on a drop from another strip. */
 		> .drop-before,
 		> .drop-before ~ * {

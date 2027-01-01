@@ -1321,9 +1321,12 @@ impl BrowserView {
 
 	/// Where to insert a tab or group dropped on this view. The strip
 	/// picks a gap; over the page or toolbar the + marks an append.
+	/// If it is clipped, light the strip instead of scrolling the tabs
+	/// underneath a pointer about to choose an insertion point.
 	pub fn tab_gap(&self, doc: &Document, hit: NodeId, x: f32) -> (usize, NodeId) {
 		if doc.closest(hit, ".kit-web-tabs") != Some(self.strip) {
-			return (self.views.len(), self.strip_add);
+			let clipped = doc.rect(self.strip_add).raw().right() > doc.rect(self.strip).raw().right();
+			return (self.views.len(), if clipped { self.strip } else { self.strip_add });
 		}
 		let at = self
 			.views
@@ -2495,14 +2498,7 @@ fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usiz
 	Some((to, at, marker))
 }
 
-/// Where the strip was before temporarily showing the append marker.
-struct AppendScroll {
-	strip: NodeId,
-	start: f32,
-}
-
-/// Move the gap from [`BrowserView::tab_gap`]. Keep the append position
-/// while the pointer chooses a more precise gap in that same strip.
+/// Move the insertion marker from [`BrowserView::tab_gap`].
 pub fn mark_drop(doc: &mut Document, old: Option<NodeId>, next: Option<NodeId>) {
 	if old == next {
 		return;
@@ -2510,28 +2506,8 @@ pub fn mark_drop(doc: &mut Document, old: Option<NodeId>, next: Option<NodeId>) 
 	if let Some(node) = old.filter(|&id| doc.contains(id)) {
 		doc.remove_class(node, "drop-before");
 	}
-	let body = doc.body();
-	let strip = next.and_then(|id| doc.parent(id));
-	if doc
-		.state::<AppendScroll>(body)
-		.is_some_and(|s| Some(s.strip) != strip)
-		&& let Some(AppendScroll { strip, start }) = doc.take_state(body)
-		&& doc.contains(strip)
-		&& doc.node(strip).scroll.x == doc.max_scroll(strip).x
-	{
-		doc.set_scroll(strip, start, 0.0);
-	}
-	let (Some(node), Some(strip)) = (next, strip) else {
-		return;
-	};
-	doc.add_class(node, "drop-before");
-	if doc.has_class(node, "kit-web-new") {
-		let end = doc.max_scroll(strip).x;
-		let start = doc.node(strip).scroll.x;
-		if start < end {
-			doc.set_state(body, AppendScroll { strip, start });
-			doc.set_scroll(strip, end, 0.0);
-		}
+	if let Some(node) = next {
+		doc.add_class(node, "drop-before");
 	}
 }
 
@@ -2643,12 +2619,14 @@ pub fn cancel_tab_drag(doc: &mut Document) -> bool {
 fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 	let action = with_view(doc, root, |ui, view| {
 		let drag = view.drag?;
-		// Hit-test while the gap is still visible. Removing its marker
-		// can scroll the destination back underneath the pointer.
+		// Hit-test against the gap as drawn, before clearing the marker.
 		let landing = ev
 			.filter(|_| view.transfers == TabTransfers::Both && drag.arm.active())
 			.and_then(|ev| destination(ui, root, ev));
 		view.clear_tab_drag(ui);
+		if drag.arm.active() && view.tabs.shown_key() == drag.key {
+			ui.after_layout(view.strip, move |doc| reveal_tab(doc, root));
+		}
 		if ev.is_none() {
 			let origin = drag.origin.min(view.tabs.len() - 1);
 			if view.tabs.index(drag.key)? == origin {
