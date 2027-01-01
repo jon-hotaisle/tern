@@ -163,7 +163,9 @@ impl Tabs {
 			self.shown = self.list[from.min(self.len() - 1)].0;
 		}
 		let profile = &other.shown().profile;
-		let live = same_route && page.profile == *profile;
+		let live = same_route
+			&& page.profile == *profile
+			&& page.profile != stencil_webview::WebProfile::Private;
 		if !live {
 			page = Page { profile: profile.clone(), ..Page::new(page.url) };
 		}
@@ -292,6 +294,16 @@ mod tests {
 		assert_eq!(urls(&dst), ["d", "b", "f"]);
 		assert!(dst.shown().back);
 		assert_eq!(src.transfer(b, &mut dst, 1, true), None);
+	}
+
+	#[test]
+	fn private_pages_with_the_same_profile_still_use_separate_stores() {
+		let profile = stencil_webview::WebProfile::Private;
+		let mut src = Tabs::new(Page { profile: profile.clone(), back: true, ..page("a") });
+		let mut dst = Tabs::new(Page { profile, ..page("b") });
+		assert_eq!(src.transfer(0, &mut dst, 0, true), Some((1, false)));
+		assert_eq!(dst.shown().url, "a");
+		assert!(!dst.shown().back);
 	}
 
 	#[test]
