@@ -13,6 +13,37 @@ use stencil_filetype::FileType;
 /// heuristic).
 pub const SNIFF_LEN: usize = stencil_filetype::BINARY_HEAD_BYTES;
 
+/// Whether a model needs its original bytes even when a NUL probe did not
+/// find any. Point-cloud coordinates may be binary after an ASCII header.
+/// A partial header is not evidence of an ASCII payload.
+pub fn binary_model(path: &Path, bytes: &[u8]) -> bool {
+	use stencil_mesh::Format;
+	let head = &bytes[..bytes.len().min(SNIFF_LEN)];
+	if head.starts_with(GZIP) || head.starts_with(ZIP) {
+		return true;
+	}
+	let key = match Format::sniff(head) {
+		Some(Format::Ply) => b"format".as_slice(),
+		Some(Format::Pcd) => b"DATA".as_slice(),
+		None if FileType::from_path(path) == Some(FileType::Pcd) => b"DATA".as_slice(),
+		_ => return false,
+	};
+	for line in head.split(|&b| b == b'\n') {
+		let mut words = line
+			.split(u8::is_ascii_whitespace)
+			.filter(|s| !s.is_empty());
+		if words
+			.next()
+			.is_some_and(|word| word.eq_ignore_ascii_case(key))
+		{
+			return !words
+				.next()
+				.is_some_and(|v| v.eq_ignore_ascii_case(b"ascii"));
+		}
+	}
+	true
+}
+
 /// The gzip signature.
 const GZIP: &[u8] = b"\x1f\x8b";
 /// The ZIP local file header signature (USDZ packages, Word documents).
