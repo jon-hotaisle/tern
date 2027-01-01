@@ -1238,7 +1238,7 @@ impl Session {
 
 	/// Order external changes alongside local clicks, even if another
 	/// window removes a preference or restores its previous value.
-	pub(super) fn reconcile_file_choices(&mut self, next: &FileSettings) {
+	pub(crate) fn reconcile_file_choices(&mut self, next: &FileSettings) {
 		let old = &self.settings.files.view_modes;
 		for (key, mode) in &next.view_modes {
 			if old.get(key) != Some(mode) {
