@@ -1681,13 +1681,50 @@ mod tests {
 		app.ui.update(1500.0);
 		move_tabs(&mut app, from, None, to, 8);
 		app.ui.update(2500.0);
+		app.ui.begin_layout_batch();
+		app.ui.finish_layout(|_| {});
 		let root = web(&app, to).unwrap().root();
 		let current = part(&app.ui, root, ".kit-web-tab.on").unwrap();
 		let strip = part(&app.ui, root, ".kit-web-tabs").unwrap();
 		let shown = app.ui.rect_now(current).raw();
 		let bounds = app.ui.rect_now(strip).raw();
 		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().shown_index(), 15);
-		assert!(shown.x >= bounds.x && shown.right() <= bounds.right());
+		assert!(shown.x >= bounds.x && shown.right() <= bounds.right(), "{shown:?} in {bounds:?}");
+	}
+
+	#[test]
+	fn swiping_across_a_restored_strip_scrolls_without_selecting_a_tab() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton, PointerType};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(680.0, 700.0, 1.0);
+		let id = app
+			.session
+			.new_browser("https://first.example/", Where::Tab);
+		for _ in 1..16 {
+			app.session.edit_tabs(id, TabEdit::New);
+		}
+		app.render();
+		app.ui.update(1000.0);
+		app.ui.begin_layout_batch();
+		app.ui.finish_layout(|_| {});
+		let root = web(&app, id).unwrap().root();
+		let strip = part(&app.ui, root, ".kit-web-tabs").unwrap();
+		let start = app.ui.node(strip).scroll.x;
+		assert!(start > 0.0);
+		let pointer = Pointer { kind: PointerType::Touch, id: 1, ..Pointer::MOUSE };
+		let button = PointerButton::Primary;
+		let mods = Modifiers::default();
+		let (x, y) = app.ui.rect(strip).raw().center().into();
+		app.ui
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerMove { x: x + 110.0, y, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerUp { x: x + 110.0, y, button, pointer, mods });
+		app.drain_deferred();
+		assert!(app.ui.node(strip).scroll.x < start);
+		assert_eq!(app.session.pane(id).unwrap().tabs().unwrap().shown_index(), 15);
 	}
 
 	#[test]

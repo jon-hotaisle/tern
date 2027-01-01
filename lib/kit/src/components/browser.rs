@@ -1146,6 +1146,7 @@ impl BrowserView {
 		ui.on_event(strip, EventKind::PointerMove, move |doc, ev| drag_tab(doc, root, ev));
 		ui.on_event(strip, EventKind::PointerUp, move |doc, ev| drop_tab(doc, root, Some(&*ev)));
 		ui.on_event(strip, EventKind::PointerCancel, move |doc, _| drop_tab(doc, root, None));
+		ui.observe_size(strip, move |doc, _, _| reveal_tab(doc, root));
 		// The field and list present as everywhere; the view decides what
 		// their input, keys and choices do.
 		let field = TextField::<()>::default()
@@ -1592,12 +1593,8 @@ impl BrowserView {
 		ui.set_attr(strip, "hidden", !tabbed && self.transfers == TabTransfers::Off);
 		ui.toggle_class(self.root, "tabbed", tabbed);
 		if old.shown_key() != shown {
-			// A whole group can arrive beyond the visible end of the strip.
-			// Reveal only within the strip, never scroll the enclosing pane.
-			let head = self.shown_tab().head;
-			ui.after_layout(head, move |doc| {
-				doc.scroll_into_view_within(head, strip, stencil_ui::ScrollBlock::Nearest);
-			});
+			let root = self.root;
+			ui.after_layout(strip, move |doc| reveal_tab(doc, root));
 			// The address field shows the address of the tab shown now.
 			if ui.focused() == Some(self.field) {
 				ui.blur();
@@ -2391,6 +2388,20 @@ fn strip_click(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	}
 }
 
+/// Reveal a selected, restored or transferred tab within its own strip.
+fn reveal_tab(doc: &mut Document, root: NodeId) {
+	let Some(view) = view_ref(doc, root) else {
+		return;
+	};
+	if doc.max_scroll(view.strip).x > 0.0 {
+		doc.scroll_into_view_within(
+			view.shown_tab().head,
+			view.strip,
+			stencil_ui::ScrollBlock::Nearest,
+		);
+	}
+}
+
 /// A press on tab `key` in the strip: the middle button closes it; the
 /// primary shows it and may drag it along the strip ([`drag_tab`]).
 fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
@@ -2402,7 +2413,13 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 		},
 		PointerButton::Primary => {
 			ev.stop();
-			edit_tabs(doc, root, TabEdit::Select(key));
+			// Let a finger pan an overflowing strip without activating or
+			// reordering the tab it starts on. A tap selects on lift.
+			let pan = ev.pointer.kind == stencil_ui::PointerType::Touch
+				&& view_ref(doc, root).is_some_and(|view| doc.max_scroll(view.strip).x > 0.0);
+			if !pan {
+				edit_tabs(doc, root, TabEdit::Select(key));
+			}
 			let (x, y) = (ev.x, ev.y);
 			with_view(doc, root, |ui, view| {
 				let Some(head) = view.views.iter().find(|t| t.key == key).map(|t| t.head) else {
@@ -2412,16 +2429,22 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 					return;
 				}
 				let grab = x - ui.rect(head).raw().x;
-				let axis = if view.transfers == TabTransfers::Both {
+				let axis = if pan {
+					Axis::Vertical
+				} else if view.transfers == TabTransfers::Both {
 					Axis::Both
 				} else {
 					Axis::Horizontal
 				};
 				let arm = Arm::new(Vec2::new(x, y), DRAG_PX, axis);
-				let origin = view.tabs.shown_index();
+				let Some(origin) = view.tabs.index(key) else {
+					return;
+				};
 				view.drag = Some(Drag { key, origin, arm, grab, mark: None });
 				ui.toggle_class(view.strip, "transferring", view.transfers == TabTransfers::Both);
-				ui.set_pointer_capture(view.strip);
+				if !pan {
+					ui.set_pointer_capture(view.strip);
+				}
 			});
 		},
 		_ => {},
@@ -2573,6 +2596,14 @@ fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 			view.edit(ui, edit);
 			return Some(BrowserAction::EditTabs(edit));
 		};
+		if !drag.arm.active()
+			&& ev.pointer.kind == stencil_ui::PointerType::Touch
+			&& view.tabs.shown_key() != drag.key
+		{
+			let edit = TabEdit::Select(drag.key);
+			view.edit(ui, edit);
+			return Some(BrowserAction::EditTabs(edit));
+		}
 		if view.transfers != TabTransfers::Both || !drag.arm.active() {
 			return None;
 		}
