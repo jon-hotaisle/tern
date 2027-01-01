@@ -724,7 +724,7 @@ impl Default for WebViewLook {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub const LINK_PREVIEW: &str = r"(() => {
 if (window !== window.top || !document.adoptedStyleSheets) return;
-let sheet, style, active, changes, bounds, size;
+let sheet, style, active, changes, bounds, size, onRight;
 function hide() {
 	if (!active) return;
 	active = null;
@@ -752,16 +752,18 @@ function align() {
 	// Offsets are in local CSS pixels, unlike the viewport rectangle.
 	const bottom = box?.height ? (box.bottom - innerHeight) * bounds.offsetHeight / box.height : 0;
 	style.setProperty('bottom', bottom + 'px', 'important');
+	const inset = box?.width ? (onRight ? box.right - innerWidth : -box.left) * bounds.offsetWidth / box.width : 0;
+	style.setProperty(onRight ? 'right' : 'left', inset + 'px', 'important');
 }
 function place(event) {
 	const near = event.clientY > innerHeight - 36;
 	const right = near && event.clientX < innerWidth / 2;
 	const width = near ? '48vw' : '70vw';
 	if (style.maxWidth !== width) style.setProperty('max-width', width, 'important');
-	const side = right ? 'right' : 'left';
-	if (style[side] !== '0px') {
+	if (onRight !== right) {
+		onRight = right;
 		style.setProperty(right ? 'left' : 'right', 'auto', 'important');
-		style.setProperty(side, '0px', 'important');
+		align();
 		style.setProperty('border-radius', right ? '5px 0 0' : '0 5px 0 0', 'important');
 	}
 }
@@ -825,7 +827,7 @@ function hover(event) {
 		size ??= new ResizeObserver(align);
 		size.observe(bounds);
 	}
-	align();
+	onRight = undefined;
 	style.setProperty('content', destination(href, base) ?? 'none', 'important');
 	place(event);
 	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
