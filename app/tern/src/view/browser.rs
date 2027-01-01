@@ -659,11 +659,7 @@ fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
 			&& let Some(focus) = doc.focused()
 		{
 			super::defer(doc, move |app| {
-				if app.ui.focused() == Some(focus)
-					&& (super::files::has_focus(app)
-						|| super::inspector_dock::has_focus(app)
-						|| super::prefs::has_focus(app))
-				{
+				if app.ui.focused() == Some(focus) && outside_page(app, focus) {
 					app.ui.blur();
 				}
 			});
@@ -1339,6 +1335,16 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 	});
 }
 
+/// The browser can remain the active pane while a side panel owns the
+/// keyboard. Release native focus too, so a click back enters the page.
+pub(super) fn outside_page(app: &Tern, focus: NodeId) -> bool {
+	app.ui.inclusive_ancestors(focus).any(|n| {
+		(n == app.tree.root && super::files::is_open(app))
+			|| (n == super::prefs::root(app) && super::prefs::is_open(app))
+			|| (n == super::carly::root(app) && super::carly::is_open(app))
+	}) || super::inspector_dock::contains(app, focus)
+}
+
 /// Whether one of Tern's overlays holds the keyboard over the stage, so no
 /// page may take it. (Where an overlay paints over a page, the window's
 /// driver covers that page by itself.)
@@ -1418,8 +1424,10 @@ pub fn sync(app: &mut Tern) {
 	// The find bar floating over the focused block keeps the keys it holds,
 	// and the window takes the next key of a sequence a chord began (a page
 	// with the keyboard would type `h` of `ctrl+b>h`).
-	let overlay =
-		overlay_open(app) || super::find::has_focus(app) || super::keys::sequence_under_way(&app.ui);
+	let overlay = overlay_open(app)
+		|| app.ui.focused().is_some_and(|f| outside_page(app, f))
+		|| super::find::has_focus(app)
+		|| super::keys::sequence_under_way(&app.ui);
 	let away = away(app);
 	let focus = app.session.focus_id();
 	let pinch_to_page = pinch_to_page_active(app);
@@ -1551,6 +1559,8 @@ mod tests {
 		app.render();
 		let page = web(&app, id).unwrap().page(&app.ui).unwrap();
 		Command::FocusFileTree.run(&mut app);
+		sync(&mut app);
+		assert!(!app.ui.web_slot(page).unwrap().focused);
 		let font = app.session.settings.font_size;
 		stencil_webview::deliver(&mut app.ui, page, WebEvent::Focus(true));
 		app.drain_deferred();
@@ -1558,6 +1568,8 @@ mod tests {
 		assert_eq!(app.session.settings.font_size, font + 1);
 		stencil_webview::deliver(&mut app.ui, page, WebEvent::PointerFocus);
 		app.drain_deferred();
+		sync(&mut app);
+		assert!(app.ui.web_slot(page).unwrap().focused);
 		Command::FontUp.run(&mut app);
 		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.1);
 		assert_eq!(app.session.settings.font_size, font + 1);

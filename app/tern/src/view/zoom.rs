@@ -103,6 +103,14 @@ impl RetainedComponent for Zoom {
 	}
 }
 
+/// The palette describes the command at its opener, where it will run.
+fn size_focus(app: &Tern) -> Option<NodeId> {
+	match app.palette.handle.filter(|h| h.is_open(&app.ui)) {
+		Some(handle) => handle.opener(&app.ui).filter(|&node| app.ui.contains(node)),
+		None => app.ui.focused(),
+	}
+}
+
 /// The size keys target the topmost active editor, not the pane underneath it.
 fn editor_active(app: &Tern) -> bool {
 	let mode = super::quicklook::focused(app)
@@ -114,7 +122,10 @@ fn editor_active(app: &Tern) -> bool {
 				return Some(file.mode);
 			}
 			let view = super::explorer::editor(app, pane.id)?;
-			view.contains_focus(&app.ui).then(|| view.mode())
+			app.ui
+				.inclusive_ancestors(size_focus(app)?)
+				.any(|n| n == view.root())
+				.then(|| view.mode())
 		});
 	matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex))
 }
@@ -124,18 +135,9 @@ fn editor_active(app: &Tern) -> bool {
 pub(super) fn page_target(app: &Tern) -> Option<(u64, f32)> {
 	let pane = app.session.focused()?;
 	let page = pane.page()?;
-	let focus = match app.palette.handle.filter(|h| h.is_open(&app.ui)) {
-		Some(handle) => handle.opener(&app.ui),
-		None => app.ui.focused(),
-	};
-	if focus.filter(|&n| app.ui.contains(n)).is_some_and(|node| {
-		app.ui.inclusive_ancestors(node).any(|n| {
-			(n == app.tree.root && super::files::is_open(app))
-				|| (n == super::prefs::root(app) && super::prefs::is_open(app))
-		})
-	}) || super::browser::content_overlay(app)
+	if size_focus(app).is_some_and(|node| super::browser::outside_page(app, node))
+		|| super::browser::content_overlay(app)
 		|| super::peek::is_open(app)
-		|| super::inspector_dock::has_focus(app)
 		|| super::draft::is_open(app)
 	{
 		return None;
