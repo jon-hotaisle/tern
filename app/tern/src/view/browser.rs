@@ -344,6 +344,7 @@ fn retirement_target(app: &Tern, from: u64) -> Option<super::guard::Target> {
 /// Only the receiver has to be on stage at that point.
 fn accepts_group(app: &Tern, from: u64, to: u64) -> bool {
 	from != to
+		&& !app.session.is_pip(to)
 		&& !app.automation.drives(from)
 		&& !app.automation.drives(to)
 		&& app.stage.registered::<Browser>(from).is_some()
@@ -392,7 +393,7 @@ fn transfers(app: &Tern, id: u64) -> stencil_kit::browser::TabTransfers {
 	let Some((_, panes)) = app.stage.laid() else {
 		return Off;
 	};
-	if app.automation.drives(id) || !panes.iter().any(|&(p, _)| p == id) {
+	if app.automation.drives(id) || !panes.iter().any(|&(p, _)| p == id) || app.session.is_pip(id) {
 		return Off;
 	}
 	for &(peer, _) in panes {
@@ -1925,6 +1926,47 @@ mod tests {
 		);
 		assert_eq!(dst.page(&app.ui), Some(page));
 		assert_eq!(app.session.focus_id(), Some(to));
+	}
+
+	#[test]
+	fn a_floating_browser_cannot_swallow_a_pane_into_its_hidden_strip() {
+		use stencil_ui::{DragOps, InputEvent, Modifiers};
+
+		use super::super::panedrag::{self, Dragged};
+
+		let (mut app, from, _) = split_browsers();
+		let to = app
+			.session
+			.new_browser_pip("https://floating.example/")
+			.unwrap();
+		app.render();
+		app.ui.update(2000.0);
+		let page = web(&app, to).unwrap().page(&app.ui).unwrap();
+		let (x, y) = app.ui.rect(page).raw().center().into();
+		let data =
+			DragData { text: Some(format!("{}{from}", panedrag::PAYLOAD)), ..Default::default() };
+		panedrag::begin(&mut app, Dragged::Pane(from));
+		app.ui.handle_input(InputEvent::DragEnter {
+			x,
+			y,
+			kinds: data.kinds(),
+			allowed: DragOps::MOVE,
+			mods: Modifiers::default(),
+		});
+		app.drain_deferred();
+		app.ui.handle_input(InputEvent::DragOver {
+			x,
+			y,
+			allowed: DragOps::MOVE,
+			mods: Modifiers::default(),
+		});
+		app.drain_deferred();
+		assert_eq!(app.ui.input().drop_operation(), None);
+		app.ui
+			.handle_input(InputEvent::Drop { x, y, data, op: DropOp::Move });
+		app.drain_deferred();
+		assert!(app.session.pane(from).is_some());
+		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 1);
 	}
 
 	#[test]
