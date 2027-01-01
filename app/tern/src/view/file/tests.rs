@@ -595,6 +595,29 @@ fn a_binary_table_named_csv_does_not_set_a_text_preference() {
 }
 
 #[test]
+fn discarding_json_edits_opens_the_saved_array_as_a_table() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let text = r#"[{"id":1}]"#;
+	let file = file_in(dir.path(), "records.json", text);
+	app.session.remember_file_mode(&file.path, Mode::Source);
+	let id = open_row(&mut app, &file, Where::Tab);
+	until_text(&mut app, id, text);
+	let h = open_document(&mut app, id, &file, false);
+	replace_document(&mut app, h, r#"[{"id":2}]"#);
+	close::answer(&mut app, Ask::Table(id), &DialogResult::Message { button: 1, checked: false });
+	until(&mut app, "saved table", |app| {
+		app.session
+			.focus_id()
+			.and_then(|id| app.session.pane(id))
+			.and_then(Pane::sqlite)
+			.is_some()
+	});
+	assert_eq!(std::fs::read_to_string(&file.path).unwrap(), text);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Table));
+}
+
+#[test]
 fn discarding_a_json_array_does_not_open_a_plain_object_as_a_table() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());

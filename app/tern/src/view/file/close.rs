@@ -234,9 +234,9 @@ pub fn show_table(app: &mut Tern, id: u64) {
 	ask_message(app, Question::safe(message), Ask::Table(id));
 }
 
-/// The table reads disk. Edits kept by a second block or just discarded
-/// may be the only reason a JSON object looked like an array of records.
-fn saved_table(app: &mut Tern, id: u64, discarded: bool) {
+/// The table reads disk. Edits kept by a second block or about to be
+/// discarded may be the only reason a JSON object looks like records.
+fn saved_table(app: &mut Tern, id: u64, discard: bool) {
 	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
 		return;
 	};
@@ -245,12 +245,19 @@ fn saved_table(app: &mut Tern, id: u64, discarded: bool) {
 		&block.file.path,
 		Mode::Table,
 	);
-	if (discarded || block.dirty)
+	if (discard || block.dirty)
 		&& let Some(format) = stencil_filetype::FileType::from_path(&block.file.path)
 			.and_then(stencil_db::format::for_type)
 			.filter(|f| f.requires_content_check())
 	{
 		let (epoch, file) = (block.epoch, block.file.clone());
+		let revision = move |app: &Tern| {
+			let doc = app.files.doc_of_block(id)?;
+			Some((doc.id, doc.text.as_ref()?.borrow().version))
+		};
+		let Some(before) = revision(app) else {
+			return;
+		};
 		read_through(
 			app,
 			ReadOwner::Viewer(id),
@@ -258,17 +265,30 @@ fn saved_table(app: &mut Tern, id: u64, discarded: bool) {
 			Vec::new(),
 			stencil_filetype::HEAD_BYTES as u64,
 			move |app, read| {
-				if let Ok((head, _)) = read
-					&& format.matches_content(&head)
-					&& let Some(current) = app.session.pane(id).and_then(Pane::file)
-					&& current.epoch == epoch
-					&& !loses_text(app, id)
+				// Read first: a concurrent revert can finish on either side of
+				// this reply. Never discard edits typed after the confirmation.
+				if !app
+					.session
+					.pane(id)
+					.and_then(Pane::file)
+					.is_some_and(|b| b.epoch == epoch)
+					|| revision(app) != Some(before)
+					|| (!discard && loses_text(app, id))
 				{
+					return;
+				}
+				if discard {
+					app.files.client.revert(before.0);
+				}
+				if read.is_ok_and(|(head, _)| format.matches_content(&head)) {
 					swap_to_table(app, id, choice);
 				}
 			},
 		);
 	} else {
+		if discard && let Some(doc) = app.files.doc_of_block(id).map(|d| d.id) {
+			app.files.client.revert(doc);
+		}
 		swap_to_table(app, id, choice);
 	}
 }
@@ -443,9 +463,6 @@ pub(super) fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 			}
 		},
 		(Ask::Table(block), DialogResult::Message { button: 1, .. }) => {
-			if let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) {
-				app.files.client.revert(doc);
-			}
 			saved_table(app, block, true);
 		},
 		(Ask::Overwrite(block, hash), DialogResult::Message { button: 0, .. }) => {
