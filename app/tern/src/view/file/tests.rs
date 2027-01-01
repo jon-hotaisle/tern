@@ -608,7 +608,9 @@ fn a_png_named_markdown_does_not_choose_hex_for_markdown_files() {
 	let path = dir.path().join("mislabeled.md");
 	std::fs::write(&path, png).unwrap();
 	let file = FileRef::local(path.canonicalize().unwrap());
-	let id = open_row(&mut app, &file, Where::Tab);
+	let id = open_source(&mut app, Open::new(file, Where::Tab)).unwrap();
+	// No pending route, but the hub has not yet reported the real type.
+	action(&mut app, id, FileAction::ViewAsHex);
 	loaded_in(&mut app, id);
 	assert_eq!(app.session.pane(id).unwrap().file().unwrap().kind, Kind::Image);
 	action(&mut app, id, FileAction::ViewAsHex);

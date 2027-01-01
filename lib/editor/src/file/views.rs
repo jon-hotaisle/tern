@@ -356,8 +356,22 @@ impl FileView {
 	/// Shows a binary file's `bytes` (images, hex); cheap when they are the
 	/// bytes already shown.
 	pub fn show_bytes(&mut self, ui: &mut UiDocument, bytes: &Arc<[u8]>) {
-		if !self.fed.binary {
-			self.fed.binary = true;
+		self.present_bytes(ui, bytes, true);
+	}
+
+	/// A preview can request a text model's source on demand. Its mesh
+	/// needs the original bytes, not a decode and re-encode of the file.
+	pub fn show_preview_bytes(&mut self, ui: &mut UiDocument, bytes: &Arc<[u8]>) {
+		let binary = self.kind != Kind::Model
+			|| stencil_filetype::sniff_binary(bytes)
+			|| crate::binary_model(std::path::Path::new(&self.shown_path()), bytes).break_value()
+				!= Some(false);
+		self.present_bytes(ui, bytes, binary);
+	}
+
+	fn present_bytes(&mut self, ui: &mut UiDocument, bytes: &Arc<[u8]>, binary: bool) {
+		if self.fed.binary != binary {
+			self.fed.binary = binary;
 			self.head.chrome = None;
 		}
 		if self.kind == Kind::Markup && self.mode == Mode::Source {

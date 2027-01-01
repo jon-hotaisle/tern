@@ -371,22 +371,7 @@ pub(in crate::view) fn mode(app: &mut Tern, id: u64, mode: Mode) {
 	}
 	bind::choose_mode(app, id, false);
 	app.session.set_file_mode(id, mode);
-	if let Some(block) = app
-		.session
-		.pane(id)
-		.and_then(Pane::file)
-		.filter(|b| b.mode == mode)
-	{
-		if let Some(route) = app.files.routes.get_mut(&id) {
-			route.choose(crate::session::file::ModeChoice::new(
-				&app.session.settings.files,
-				&block.file.path,
-				mode,
-			));
-		} else {
-			app.session.remember_block_mode(id);
-		}
-	}
+	bind::remember_mode(app, id, mode);
 	app.render();
 }
 

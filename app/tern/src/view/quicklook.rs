@@ -1760,6 +1760,13 @@ mod tests {
 			view.set_mode(ui, doc.as_deref(), Mode::Model);
 			assert_eq!(view.mode(), Mode::Model);
 		});
+		handle.with_view(&mut app.ui, |ui, view| {
+			file::preview_bytes(ui, view, &Arc::from(&bytes[..]));
+			assert!(!ui.query_all(".ed-modes > *").unwrap().is_empty());
+			let binary = b"ply\nformat binary_little_endian 1.0\nend_header\n";
+			file::preview_bytes(ui, view, &Arc::from(&binary[..]));
+			assert!(ui.query_all(".ed-modes > *").unwrap().is_empty());
+		});
 	}
 
 	#[test]

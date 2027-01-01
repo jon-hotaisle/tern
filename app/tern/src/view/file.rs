@@ -362,7 +362,7 @@ pub struct Files {
 	routes:               HashMap<u64, opening::Route>,
 	/// A deliberate mode choice for a block's current file epoch. Unlike a
 	/// provisional default, it survives compatible content detection.
-	choices:              HashMap<u64, (u64, bool)>,
+	choices:              HashMap<u64, bind::Choice>,
 	/// Byte fetches for other things than a document's own bytes.
 	fetches:              Vec<Fetch>,
 	/// Disk work whose result is delivered on the next file service wake, for

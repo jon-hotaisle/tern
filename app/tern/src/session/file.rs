@@ -864,7 +864,7 @@ impl FileSettings {
 /// that the choice belongs to this format. Settings may change meanwhile.
 #[derive(Clone, Copy)]
 pub(crate) struct ModeChoice {
-	pub mode: Mode,
+	mode:     Mode,
 	order:    u64,
 	previous: Option<Mode>,
 }

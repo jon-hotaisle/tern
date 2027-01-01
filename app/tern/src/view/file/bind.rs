@@ -440,11 +440,11 @@ pub(super) fn local_hub(ephemeral: bool) -> Option<Arc<crate::files::hub::Hub>> 
 pub(super) fn bind_blocks(app: &mut Tern) {
 	let Tern { session, files, stage, ui, .. } = app;
 	files.retain_blocks(|s| session.pane(s.id).and_then(Pane::file).is_some());
-	files.choices.retain(|id, (epoch, _)| {
+	files.choices.retain(|id, choice| {
 		session
 			.pane(*id)
 			.and_then(Pane::file)
-			.is_some_and(|b| b.epoch == *epoch)
+			.is_some_and(|b| b.epoch == choice.epoch)
 	});
 	files.retain_handles(|b| session.pane(b.block).is_some());
 	files.arrived.retain(|(b, ..)| session.pane(*b).is_some());
@@ -520,10 +520,15 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 		let Some(doc) = doc_index.get(&shown.doc).and_then(|&i| docs.get(i)) else {
 			continue;
 		};
-		let choice = choices
-			.get(&shown.id)
-			.filter(|(epoch, _)| *epoch == shown.epoch);
-		let kind = if choice.is_some_and(|(_, as_text)| *as_text) {
+		let mut choice = choices
+			.get_mut(&shown.id)
+			.filter(|c| c.epoch == shown.epoch);
+		if doc.load == Load::Ready
+			&& let Some(pending) = choice.as_mut().and_then(|c| c.pending.take())
+		{
+			session.settle_file_mode(&doc.file.path, doc.kind, pending);
+		}
+		let kind = if choice.as_ref().is_some_and(|c| c.as_text) {
 			Kind::Code
 		} else {
 			session.settings.files.shown_kind(doc.kind)
@@ -560,9 +565,45 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 	}
 }
 
+pub(super) struct Choice {
+	epoch:   u64,
+	as_text: bool,
+	pending: Option<crate::session::file::ModeChoice>,
+}
+
 /// Mark a user selection (including Text Anyway) before content settlement.
 pub(super) fn choose_mode(app: &mut Tern, id: u64, as_text: bool) {
 	if let Some(b) = app.session.pane(id).and_then(Pane::file) {
-		app.files.choices.insert(id, (b.epoch, as_text));
+		app.files
+			.choices
+			.insert(id, Choice { epoch: b.epoch, as_text, pending: None });
+	}
+}
+
+/// The route only decides the kind of block. The hub establishes the
+/// document's type later, including when a block bypassed routing entirely.
+pub(super) fn remember_mode(app: &mut Tern, id: u64, mode: Mode) {
+	let Some(block) = app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.filter(|b| !b.is_note() && b.mode == mode)
+	else {
+		return;
+	};
+	if let Some(route) = app.files.routes.get_mut(&id) {
+		route.choose(mode);
+	}
+	let choice =
+		crate::session::file::ModeChoice::new(&app.session.settings.files, &block.file.path, mode);
+	if let Some(doc) = app
+		.files
+		.doc_of_block(id)
+		.filter(|doc| doc.file == block.file && doc.load == Load::Ready)
+	{
+		app.session
+			.settle_file_mode(&doc.file.path, doc.kind, choice);
+	} else if let Some(current) = app.files.choices.get_mut(&id) {
+		current.pending = Some(choice);
 	}
 }

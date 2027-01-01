@@ -494,7 +494,7 @@ pub(super) struct Route {
 	/// Which viewer was requested before the header read started.
 	mode:           Option<Mode>,
 	/// An explicit choice made while the file's identity is still unknown.
-	choice:         Option<crate::session::file::ModeChoice>,
+	choice:         Option<Mode>,
 	page:           bool,
 	how:            Where,
 	at_line:        bool,
@@ -507,7 +507,7 @@ pub(super) struct Route {
 
 impl Route {
 	/// Override optional promotions without bypassing the signature probe.
-	pub(super) fn choose(&mut self, choice: crate::session::file::ModeChoice) {
+	pub(super) fn choose(&mut self, choice: Mode) {
 		self.page = false;
 		self.choice = Some(choice);
 	}
@@ -638,7 +638,7 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 		ty,
 		head,
 		route.at_line,
-		route.choice.map(|choice| choice.mode).or(route.mode),
+		route.choice.or(route.mode),
 		&app.session.settings,
 	);
 	let page = route.page && head.is_some() && matches!(ty, Some(T::Html | T::Xhtml));
@@ -667,14 +667,7 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 		Body::Disasm(Box::new(DisasmBlock::new(path, None, &app.session.settings.disasm)))
 	} else {
 		match kind {
-			TargetKind::File => {
-				if let Some(choice) = route.choice {
-					let kind = head
-						.map_or_else(|| Kind::guess(&path), |bytes| stencil_editor::sniff(&path, bytes));
-					app.session.settle_file_mode(&path, kind, choice);
-				}
-				return;
-			},
+			TargetKind::File => return,
 			TargetKind::Profile => {
 				crate::view::profiler::remember(app, route.origin, id);
 				Body::Profile(Box::new(ProfileBlock::recorded(path)))
