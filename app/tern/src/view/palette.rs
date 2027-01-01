@@ -503,6 +503,8 @@ pub struct Palette {
 	focus_scope:            Option<NodeId>,
 	/// Size commands describe the surface that opened the palette.
 	pub(super) size_target: super::zoom::SizeTarget,
+	/// The selected row while a plugin override can call its built-in.
+	pub(super) delegating:  Option<(Command, super::zoom::SizeTarget)>,
 	/// The plugin block that held focus before the palette took it.
 	focus_block:            Option<String>,
 	/// The labelled actions plugin UIs claim for that focus, innermost

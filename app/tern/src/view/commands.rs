@@ -2206,9 +2206,20 @@ impl Command {
 		let _span = tracing::trace_span!("ui_command", kind = self.id()).entered();
 		// A plugin's `tern.override` may take it over (its `cx:command` runs
 		// this built-in: the plugins are out of reach while it runs).
-		if crate::plugins::override_command(app, self.id()) {
+		let previous = app.palette.delegating;
+		if matches!(self, Self::FontUp | Self::FontDown | Self::FontReset) {
+			app.palette.delegating = target.map(|size| (self, size));
+		}
+		let handled = crate::plugins::override_command(app, self.id());
+		app.palette.delegating = previous;
+		if handled {
 			return;
 		}
+		let target = target.or_else(|| {
+			previous
+				.filter(|(cmd, _)| *cmd == self)
+				.map(|(_, size)| size)
+		});
 		if matches!(
 			self,
 			Self::NewTab

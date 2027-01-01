@@ -1877,6 +1877,34 @@ mod tests {
 		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.0);
 	}
 
+	#[cfg(native)]
+	#[test]
+	fn a_plugin_delegating_the_palette_command_keeps_its_page_target() {
+		use super::super::zoom;
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let id = app.session.new_browser("https://one.example/", Where::Tab);
+		app.render();
+		let dir = tempfile::tempdir().unwrap();
+		let entry = format!(
+			r#"
+			local tern = require("tern")
+			tern.override("{0}", function(cx)
+				cx:command("{0}")
+				return true
+			end)
+		"#,
+			Command::FontUp.id()
+		);
+		crate::plugins::load_entry(&mut app, dir.path(), "zoom", &entry);
+		let font = app.session.settings.font_size;
+		let target = zoom::size_target(&app);
+		Command::Find.run(&mut app);
+		assert!(super::super::find::has_focus(&app));
+		Command::FontUp.run_with_target(&mut app, Some(target));
+		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.1);
+		assert_eq!(app.session.settings.font_size, font);
+	}
+
 	#[test]
 	fn a_pending_palette_zoom_does_not_follow_a_switch_of_page_or_pane() {
 		use super::super::palette;
