@@ -44,21 +44,6 @@ pub(in crate::view) fn preview_text(
 	Some(encoding::decode(&bytes[..end]))
 }
 
-/// Hex for a held buffer includes unsaved edits, but only encodes as far
-/// as the same byte limit as a preview read from disk.
-pub(in crate::view) fn preview_hex(text: &Rope, meta: &FileMeta) -> (Arc<[u8]>, bool) {
-	let mut prefix = Vec::new();
-	for chunk in stencil_textbuf::encoding::encode(text, &meta.stored) {
-		let remaining = HEX_BYTES as usize - prefix.len();
-		if chunk.len() > remaining {
-			prefix.extend_from_slice(&chunk[..remaining]);
-			return (prefix.into(), true);
-		}
-		prefix.extend_from_slice(&chunk);
-	}
-	(prefix.into(), false)
-}
-
 /// A held text document can show source, even for a model. A byte-only
 /// preview of the same type needs the binary viewer instead.
 pub(in crate::view) fn preview_bytes(ui: &mut UiDocument, view: &mut FileView, bytes: &Arc<[u8]>) {
@@ -82,7 +67,7 @@ pub(in crate::view) enum PreviewData {
 
 /// The ordinary model renderer consumes original bytes. Only read a
 /// bounded text preview when the user asked for source and the header
-/// permits it. Hex can read just a prefix, even for a large binary file.
+/// permits it.
 fn preview_kind(kind: Kind, path: &std::path::Path, head: &[u8], mode: Option<Mode>) -> Kind {
 	match (kind, mode) {
 		(Kind::Model, Some(Mode::Text | Mode::Source))
@@ -90,7 +75,6 @@ fn preview_kind(kind: Kind, path: &std::path::Path, head: &[u8], mode: Option<Mo
 		{
 			Kind::Code
 		},
-		(_, Some(Mode::Hex)) => Kind::Hex,
 		_ => kind,
 	}
 }
@@ -114,13 +98,24 @@ fn source_requires_a_text_model_header() {
 	assert_eq!(preview_kind(Kind::Model, Path::new("a.dae"), xml, source), Kind::Code);
 }
 
-#[test]
-fn hex_previews_read_original_bytes_without_decoding_or_starting_a_player() {
-	for kind in
-		[Kind::Code, Kind::Markdown, Kind::Pdf, Kind::Image, Kind::Video, Kind::External, Kind::Model]
-	{
-		assert_eq!(preview_kind(kind, std::path::Path::new("file"), &[], Some(Mode::Hex)), Kind::Hex);
+fn preview_end(reader: Kind, size: u64) -> u64 {
+	if reader == Kind::Hex {
+		size.min(HEX_BYTES)
+	} else if reader.is_text() {
+		size.min(TEXT_BYTES)
+	} else {
+		size
 	}
+}
+
+#[test]
+fn switching_from_model_source_to_the_mesh_expands_the_read() {
+	let path = std::path::Path::new("mesh.ply");
+	let header = b"ply\nformat ascii 1.0\nend_header\n";
+	let size = 32 << 20;
+	let end = |mode| preview_end(preview_kind(Kind::Model, path, header, Some(mode)), size);
+	assert_eq!(end(Mode::Text), TEXT_BYTES);
+	assert_eq!(end(Mode::Model), size);
 }
 
 /// Inspects the head before choosing a renderer or a read limit. `begin` can
@@ -130,7 +125,7 @@ pub(in crate::view) fn preview_file(
 	app: &mut Tern,
 	id: u64,
 	target: &FileRef,
-	line: Option<stencil_code::LineRange>,
+	mode: Option<Mode>,
 	begin: impl FnOnce(&mut Tern, Kind, u64) -> bool + 'static,
 	finish: impl FnOnce(&mut Tern, Result<Previewed, Failure>) + 'static,
 ) {
@@ -143,13 +138,6 @@ pub(in crate::view) fn preview_file(
 			Err(err) => return finish(app, Err(failure(&err))),
 		};
 		let kind = stencil_editor::sniff(&file.path, &head);
-		let files = &app.session.settings.files;
-		let mode = match line {
-			Some(line) => {
-				Some(crate::session::file::opening_mode(kind, &file.path, files, Some(line)))
-			},
-			None => files.file_mode(&file.path),
-		};
 		// A source preview of a model needs the encoding declaration, which
 		// may follow lengthy comments. Use the same bounded prefix as the
 		// text preview, then reuse it if the model turns out to be binary.
@@ -168,15 +156,13 @@ pub(in crate::view) fn preview_file(
 			// The worker uses the real kind for text metadata and Hex for a
 			// byte-only model, leaving those bytes untouched.
 			let reader = preview_kind(kind, &file.path, &head, mode);
-			// For an oversized model offer source only; the renderer cannot
-			// consume a truncated mesh. Otherwise read the complete model
-			// before exposing the switch, including in source mode.
-			let view =
-				if reader == Kind::Hex || (kind == Kind::Model && size > stencil_code::limits::FULL) {
-					reader
-				} else {
-					kind
-				};
+			// Never offer a mesh that exceeds the renderer's limit. A switch
+			// back from a cut source preview will request the full model.
+			let view = if kind == Kind::Model && size > stencil_code::limits::FULL {
+				reader
+			} else {
+				kind
+			};
 			let decode = if reader == Kind::Model {
 				Kind::Hex
 			} else {
@@ -214,13 +200,7 @@ pub(in crate::view) fn preview_file(
 					done(app, copy.map(|c| PreviewData::Player(Some(c))));
 				});
 			} else {
-				let end = size.min(if kind == Kind::Hex {
-					HEX_BYTES
-				} else if kind.is_text() && view != Kind::Model {
-					TEXT_BYTES
-				} else {
-					size
-				});
+				let end = preview_end(kind, size);
 				if head.len() as u64 >= end {
 					done(app, Ok(PreviewData::Bytes(head)));
 				} else {

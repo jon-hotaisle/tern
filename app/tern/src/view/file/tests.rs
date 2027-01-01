@@ -582,6 +582,44 @@ fn an_object_array_can_return_to_table_after_choosing_json_source() {
 }
 
 #[test]
+fn a_provisional_json_choice_does_not_override_a_database_header() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let path = dir.path().join("report.json");
+	stencil_db::sqlite::conn::Conn::new()
+		.open(stencil_db::sqlite::conn::Target::Create(path.clone()), &Default::default())
+		.expect("create database");
+	let file = FileRef::local(path.canonicalize().unwrap());
+	let id = open_row(&mut app, &file, Where::Tab);
+	editor_host::mode(&mut app, id, Mode::Source);
+	until(&mut app, "the SQLite viewer", |app| {
+		app.session.pane(id).and_then(Pane::sqlite).is_some()
+	});
+	assert_eq!(app.session.settings.files.file_mode(&file.path), None);
+}
+
+#[test]
+fn a_png_named_markdown_does_not_choose_hex_for_markdown_files() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let mut png = Vec::new();
+	stencil_image::encode_png(1, 1, &[stencil_color::Rgba8::new(40, 120, 220, 255)], &mut png)
+		.unwrap();
+	let path = dir.path().join("mislabeled.md");
+	std::fs::write(&path, png).unwrap();
+	let file = FileRef::local(path.canonicalize().unwrap());
+	let id = open_row(&mut app, &file, Where::Tab);
+	loaded_in(&mut app, id);
+	assert_eq!(app.session.pane(id).unwrap().file().unwrap().kind, Kind::Image);
+	action(&mut app, id, FileAction::ViewAsHex);
+	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Hex);
+	let next = file_in(dir.path(), "ordinary.md", "# Hello\n");
+	let next = open_row(&mut app, &next, Where::Tab);
+	until_text(&mut app, next, "# Hello\n");
+	assert_ne!(app.session.pane(next).unwrap().file().unwrap().mode, Mode::Hex);
+}
+
+#[test]
 fn a_table_header_cannot_replace_source_chosen_during_open() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());

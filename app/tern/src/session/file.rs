@@ -820,6 +820,24 @@ fn view_key(path: &Path) -> Option<Cow<'_, str>> {
 }
 
 impl FileSettings {
+	/// Structured data can be shown as plain text without changing the file's
+	/// type.
+	pub(crate) const fn shown_kind(&self, kind: Kind) -> Kind {
+		if !self.structured
+			&& matches!(kind, Kind::Data | Kind::Manifest | Kind::Lockfile | Kind::Tasks | Kind::Rules)
+		{
+			Kind::Code
+		} else {
+			kind
+		}
+	}
+
+	/// Never use an unrelated filename's preferences for a detected viewer.
+	pub(crate) fn matches_kind(&self, path: &Path, kind: Kind) -> bool {
+		let named = Kind::guess(path);
+		named == kind || self.shown_kind(named) == kind
+	}
+
 	pub(crate) fn file_mode(&self, path: &Path) -> Option<Mode> {
 		if self.view_modes.is_empty() {
 			return None;
@@ -830,7 +848,11 @@ impl FileSettings {
 	/// A viewer may offer fewer modes than a standalone block, or a file's
 	/// contents may disagree with its name.
 	pub(crate) fn preferred_mode(&self, kind: Kind, path: &Path) -> Option<Mode> {
-		let mode = match self.file_mode(path)? {
+		let preference = self.file_mode(path)?;
+		if !self.matches_kind(path, kind) {
+			return None;
+		}
+		let mode = match preference {
 			Mode::Text | Mode::Source => source_mode(kind),
 			mode => mode,
 		};
@@ -865,6 +887,20 @@ pub(crate) fn opening_mode(
 		.preferred_mode(kind, path)
 		.unwrap_or_else(|| default_mode(kind, path, files.markdown_rendered));
 	line.map_or(mode, |line| line_mode(kind, path, mode, line))
+}
+
+/// Quick Look and the Files inspector don't offer the file block's
+/// "Open as Text Anyway" or return-from-Hex menu.
+pub(crate) fn preview_mode(
+	kind: Kind,
+	path: &Path,
+	files: &FileSettings,
+	line: Option<LineRange>,
+) -> Mode {
+	match opening_mode(kind, path, files, line) {
+		Mode::Hex => default_mode(kind, path, files.markdown_rendered),
+		mode => mode,
+	}
 }
 
 /// The source editor is called Text for code and text-backed models.
@@ -1191,6 +1227,10 @@ impl Session {
 	pub(crate) fn remember_block_mode(&mut self, id: u64) {
 		if let Some(block) = self.pane(id).and_then(Pane::file)
 			&& !block.is_note()
+			&& self
+				.settings
+				.files
+				.matches_kind(&block.file.path, block.kind)
 			&& let Some((key, mode)) = self
 				.settings
 				.files
@@ -1198,6 +1238,12 @@ impl Session {
 		{
 			self.settings.files.view_modes.insert(key, mode);
 			self.save_settings();
+		}
+	}
+
+	pub(crate) fn remember_preview_mode(&mut self, file: &FileRef, kind: Kind, mode: Mode) {
+		if !file.is_note() && self.settings.files.matches_kind(&file.path, kind) {
+			self.remember_file_mode(&file.path, mode);
 		}
 	}
 

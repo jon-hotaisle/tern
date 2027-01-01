@@ -213,7 +213,6 @@ pub use actions::{
 	action, command, find, find_bar, has_changes, insert_snippet, open_snippet_picker,
 	run_code_chord, run_markdown_chord, toggle_vim_mode, toggle_wrap, wraps,
 };
-pub(crate) use bind::shown_kind;
 pub(super) use bind::{editor_prefs, forget_removed_hosts, sync_preview};
 pub(super) use close::loses_text;
 use close::*;
@@ -278,9 +277,7 @@ pub use paths::{file_url, link_path, page_url, pane_dir};
 pub(crate) use paths::{normalize, resolve, resolve_at};
 pub(super) use phone::replace_page;
 pub use phone::{Return, keep_as_tab, open_page, phone_crumbs, phone_pop};
-pub(super) use preview::{
-	PreviewData, TEXT_BYTES, preview_bytes, preview_file, preview_hex, preview_text,
-};
+pub(super) use preview::{PreviewData, TEXT_BYTES, preview_bytes, preview_file, preview_text};
 pub use quick::quick_look;
 use saves::*;
 pub use saves::{auto_save_pending, save, saving, window_blurred};

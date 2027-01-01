@@ -243,10 +243,18 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 		return;
 	}
 
-	let kind = file::shown_kind(&app.session.settings, Kind::guess(&target.path));
-	let rendered = app.session.settings.files.markdown_rendered;
+	let kind = app
+		.session
+		.settings
+		.files
+		.shown_kind(Kind::guess(&target.path));
 	let mode =
-		crate::session::file::opening_mode(kind, &target.path, &app.session.settings.files, None);
+		crate::session::file::preview_mode(kind, &target.path, &app.session.settings.files, None);
+	load(app, pane_id, target, kind, mode);
+}
+
+fn load(app: &mut Tern, pane_id: u64, target: &FileRef, kind: Kind, mode: Mode) {
+	let rendered = app.session.settings.files.markdown_rendered;
 	let headless = app.session.ephemeral();
 
 	let seq = {
@@ -295,7 +303,7 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 		app,
 		pane_id,
 		target,
-		None,
+		Some(mode),
 		move |app, kind, _| {
 			if !app
 				.stage
@@ -336,13 +344,16 @@ pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode, remember: bool) {
 			&& let Some(file) = &pv.target
 			&& !file.is_note()
 		{
-			app.session.remember_file_mode(&file.path, mode);
+			app.session.remember_preview_mode(file, pv.kind, mode);
 			if pv.kind == Kind::Model
-				&& mode == Mode::Text
-				&& pv.doc.borrow().is_none()
-				&& let Some(target) = pv.target.take()
+				&& pv
+					.doc
+					.borrow()
+					.as_ref()
+					.is_none_or(|d| d.meta.size > file::TEXT_BYTES)
 			{
-				show_file(app, pane_id, &target);
+				let file = file.clone();
+				load(app, pane_id, &file, Kind::Model, mode);
 				return;
 			}
 		}
@@ -512,7 +523,7 @@ fn on_fetched(
 }
 
 fn set_kind(app: &mut Tern, pane_id: u64, kind: Kind) {
-	let kind = file::shown_kind(&app.session.settings, kind);
+	let kind = app.session.settings.files.shown_kind(kind);
 	let rendered = app.session.settings.files.markdown_rendered;
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.registered_mut::<crate::view::explorer::ExplorerView>(pane_id) else {
@@ -526,7 +537,7 @@ fn set_kind(app: &mut Tern, pane_id: u64, kind: Kind) {
 				.mode
 				.filter(|m| kind.modes(rendered).contains(m))
 				.or_else(|| {
-					Some(crate::session::file::opening_mode(
+					Some(crate::session::file::preview_mode(
 						kind,
 						&pv.target.as_ref()?.path,
 						&app.session.settings.files,
@@ -550,19 +561,6 @@ fn show_text(app: &mut Tern, pane_id: u64, text: Rope, meta: FileMeta, size: u64
 		return;
 	};
 	let mode = handle.view(&app.ui).map(|v| v.mode());
-	if mode == Some(Mode::Hex) {
-		let (bytes, clipped) = file::preview_hex(&text, &meta);
-		let note = (clipped || cut).then(|| {
-			tr!(
-				"files_carly.explorer.showing_first",
-				amount = human_size(bytes.len() as u64).as_str(),
-				size = human_size(size).as_str()
-			)
-		});
-		set_status(app, pane_id, Load::Ready, note);
-		handle.with_view(&mut app.ui, |ui, fv| file::preview_bytes(ui, fv, &bytes));
-		return;
-	}
 	let rendered = kind == Kind::Markdown && mode == Some(Mode::Rendered);
 	if !rendered {
 		present_text(app, pane_id, text, meta, size, cut, None);

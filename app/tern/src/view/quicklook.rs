@@ -67,7 +67,7 @@ use super::{
 	file::{self, FileRef, Open, TEXT_BYTES, Where},
 };
 use crate::{
-	session::file::opening_mode,
+	session::file::preview_mode,
 	settings::{FileSettings, FilesSide},
 };
 
@@ -124,10 +124,10 @@ enum Target {
 
 impl Target {
 	/// The mode the peek shows it in once it is known to be `kind`: a
-	/// link's lines in one that has them ([`opening_mode`]).
+	/// link's lines in one that has them ([`preview_mode`]).
 	fn mode(&self, kind: Kind, settings: &FileSettings) -> Mode {
 		match self {
-			Self::File(file, line, _) => opening_mode(kind, &file.path, settings, *line),
+			Self::File(file, line, _) => preview_mode(kind, &file.path, settings, *line),
 			Self::Url(_) => kind.default_mode(settings.markdown_rendered),
 		}
 	}
@@ -608,16 +608,19 @@ fn mount_view(app: &mut Tern, body: NodeId, kind: Kind, mode: Mode) -> Preview {
 						&& !file.is_note()
 						&& pop.kind.modes(true).contains(&mode)
 					{
-						app.session.remember_file_mode(&file.path, mode);
+						app.session.remember_preview_mode(file, pop.kind, mode);
 						if pop.kind == Kind::Model
-							&& mode == Mode::Text
-							&& pop
-								.preview
+							&& let Some(preview) = &pop.preview
+							&& preview
+								.doc
+								.borrow()
 								.as_ref()
-								.is_some_and(|p| p.doc.borrow().is_none())
+								.is_none_or(|d| d.meta.size > TEXT_BYTES)
 						{
-							// A pending byte read cannot supply the requested source.
+							// Neither a pending read nor a source prefix can supply
+							// the other viewer. Do not render a truncated mesh.
 							let (n, file) = (pop.n, file.clone());
+							preview.doc.borrow_mut().take();
 							if let Some(pop) = &mut app.quicklook.pop {
 								pop.ready = None;
 							}
@@ -771,10 +774,14 @@ fn show_row(
 		.and_then(|r| file.path.strip_prefix(&r.key.path).ok())
 		.map_or_else(|| full.clone(), |rel| rel.to_string_lossy().into_owned());
 	let (dir, name) = split_name(&path);
-	let kind = file::shown_kind(&app.session.settings, Kind::guess(&file.path));
+	let kind = app
+		.session
+		.settings
+		.files
+		.shown_kind(Kind::guess(&file.path));
 	let label = tr!("stage.quicklook.peek_2", name = AsRef::<str>::as_ref(&name));
 	let rendered = app.session.settings.files.markdown_rendered;
-	let mode = opening_mode(kind, &file.path, &app.session.settings.files, None);
+	let mode = preview_mode(kind, &file.path, &app.session.settings.files, None);
 	let ui = &mut app.ui;
 	// The card's own nodes: the kept shell's, back on the document where a
 	// new card is put, else mounted.
@@ -1062,15 +1069,14 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 		return;
 	}
 	let target = file.clone();
-	let line = match app.quicklook.pop.as_ref().map(|p| &p.target) {
-		Some(Target::File(_, line, _)) => *line,
-		_ => None,
-	};
+	let mode = editor(app)
+		.and_then(|handle| handle.view(&app.ui))
+		.map(|v| v.mode());
 	file::preview_file(
 		app,
 		BLOCK,
 		file,
-		line,
+		mode,
 		move |app, kind, size| {
 			if !app.quicklook.pop.as_ref().is_some_and(|p| p.n == n) {
 				return false;
@@ -1187,7 +1193,7 @@ fn take_ready(app: &mut Tern) {
 
 /// The file turned out to be `kind` (its bytes say): the view follows.
 fn set_kind(app: &mut Tern, kind: Kind) {
-	let kind = file::shown_kind(&app.session.settings, kind);
+	let kind = app.session.settings.files.shown_kind(kind);
 	let Tern { ui, quicklook, .. } = app;
 	let Some(pop) = quicklook.pop.as_mut() else {
 		return;
@@ -1219,21 +1225,6 @@ fn show_text(app: &mut Tern, text: Rope, meta: FileMeta, size: u64, cut: bool) {
 		.as_ref()
 		.and_then(|preview| preview.handle.view(&app.ui))
 		.map(|v| v.mode());
-	if mode == Some(Mode::Hex) {
-		let (bytes, clipped) = file::preview_hex(&text, &meta);
-		let note = (clipped || cut).then(|| {
-			tr!(
-				"stage.quicklook.the_first_of",
-				human_hex_bytes = human(bytes.len() as u64),
-				human_size = human(size)
-			)
-		});
-		status(app, Load::Ready, note);
-		if let Some(handle) = editor(app) {
-			handle.with_view(&mut app.ui, |ui, view| file::preview_bytes(ui, view, &bytes));
-		}
-		return;
-	}
 	let rendered = kind == Kind::Markdown && mode == Some(Mode::Rendered);
 	if !rendered {
 		present_text(app, text, meta, size, cut, None);
@@ -1710,6 +1701,32 @@ mod tests {
 				.text_content(card(&app).unwrap())
 				.contains("generated-output")
 		);
+	}
+
+	#[test]
+	fn a_hex_block_preference_does_not_trap_a_markdown_preview() {
+		let mut app = app();
+		let file = FileRef { host: LOCAL, path: "/nowhere/ordinary.md".into() };
+		app.session.remember_file_mode(&file.path, Mode::Hex);
+		app.session
+			.remember_preview_mode(&file, Kind::Vector, Mode::Source);
+		assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Hex));
+		let row = Rect::new(20.0, 120.0, 200.0, 22.0);
+		let side = Rect::new(0.0, 0.0, 240.0, 800.0);
+		assert!(hover_row(&mut app, &file, row, side, true));
+		let handle = editor(&app).unwrap();
+		assert_ne!(handle.view(&app.ui).unwrap().mode(), Mode::Hex);
+		let Ready::Text { text, meta, size, cut } =
+			ready(b"# Title\n".to_vec(), "ordinary.md".into(), Kind::Markdown, 8)
+		else {
+			panic!("expected Markdown");
+		};
+		handle.with_view(&mut app.ui, |ui, view| view.set_mode(ui, None, Mode::Source));
+		show_text(&mut app, text, meta, size, cut);
+		handle.with(&mut app.ui, |_, view, doc| {
+			assert_eq!(view.kind(), Kind::Markdown);
+			assert_eq!(&*doc.unwrap().text.text(0..8), "# Title\n");
+		});
 	}
 
 	#[test]

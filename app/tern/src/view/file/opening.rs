@@ -252,6 +252,7 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 		let route = Route {
 			epoch,
 			mode,
+			choice: None,
 			page: page && !matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex)),
 			how: open.how,
 			at_line: open.line.is_some(),
@@ -402,6 +403,7 @@ pub(super) fn show_page(app: &mut Tern, id: u64) {
 		let route = Route {
 			epoch,
 			mode: Some(Mode::Rendered),
+			choice: None,
 			page: true,
 			how: Where::Default,
 			at_line: false,
@@ -488,6 +490,8 @@ pub(super) struct Route {
 	epoch:          u64,
 	/// Which viewer was requested before the header read started.
 	mode:           Option<Mode>,
+	/// An explicit choice made while the file's identity is still unknown.
+	choice:         Option<Mode>,
 	page:           bool,
 	how:            Where,
 	at_line:        bool,
@@ -496,6 +500,14 @@ pub(super) struct Route {
 	/// The document asked for unsaved text before a page shows
 	/// ([`page_settled`]).
 	pub(super) doc: Option<u64>,
+}
+
+impl Route {
+	/// Override optional promotions without bypassing the signature probe.
+	pub(super) fn choose(&mut self, mode: Mode) {
+		self.page = false;
+		self.choice = Some(mode);
+	}
 }
 
 /// Inspect the file through its owning hub before attaching a document,
@@ -538,7 +550,7 @@ pub(super) fn inspect_routes(app: &mut Tern) {
 					return;
 				};
 				route.reading = false;
-				route.page = path.is_some();
+				route.page &= path.is_some();
 				if let Some(path) = path {
 					app.session.move_file(id, &FileRef { host, path });
 				}
@@ -618,8 +630,14 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 		sqlite::{SqliteBlock, Start, Startup, Target},
 	};
 	let ty = T::detect(&file.path, None, head.unwrap_or_default());
-	let kind =
-		target_for_head(&file.path, ty, head, route.at_line, route.mode, &app.session.settings);
+	let kind = target_for_head(
+		&file.path,
+		ty,
+		head,
+		route.at_line,
+		route.choice.or(route.mode),
+		&app.session.settings,
+	);
 	let page = route.page && head.is_some() && matches!(ty, Some(T::Html | T::Xhtml));
 	let url = page.then(|| paths::page_url(&file)).flatten();
 	let dir = file.dir();
@@ -646,7 +664,20 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 		Body::Disasm(Box::new(DisasmBlock::new(path, None, &app.session.settings.disasm)))
 	} else {
 		match kind {
-			TargetKind::File => return,
+			TargetKind::File => {
+				// A slow probe must not undo a later choice in another tab.
+				if let (Some(choice), Some(head)) = (route.choice, head)
+					&& app.session.settings.files.file_mode(&path) == route.mode
+					&& app
+						.session
+						.settings
+						.files
+						.matches_kind(&path, stencil_editor::sniff(&path, head))
+				{
+					app.session.remember_file_mode(&path, choice);
+				}
+				return;
+			},
 			TargetKind::Profile => {
 				crate::view::profiler::remember(app, route.origin, id);
 				Body::Profile(Box::new(ProfileBlock::recorded(path)))
