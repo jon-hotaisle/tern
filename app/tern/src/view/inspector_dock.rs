@@ -218,13 +218,10 @@ pub fn ride(app: &mut Tern, from: Rect, ms: f64) {
 
 /// Whether keyboard focus is in the column or on its resize edge.
 pub fn has_focus(app: &Tern) -> bool {
-	app.ui.focused().is_some_and(|f| contains(app, f))
-}
-
-/// Includes the resize edge, which is a sibling of the column.
-pub(super) fn contains(app: &Tern, node: NodeId) -> bool {
 	let Dock { host, grip, .. } = app.insp_dock;
-	node == grip || app.ui.inclusive_ancestors(node).any(|n| n == host)
+	app.ui
+		.focused()
+		.is_some_and(|f| f == grip || f == host || app.ui.ancestors(f).any(|a| a == host))
 }
 
 /// Turns the column on or off and saves it (the palette's Show/Hide Agent

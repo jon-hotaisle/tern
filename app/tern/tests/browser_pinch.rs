@@ -122,10 +122,19 @@ fn a_toolbar_pinch_has_no_native_page_to_pass_the_gesture_to() {
 
 #[test]
 fn size_commands_in_overlays_leave_the_browser_behind_them_alone() {
-	for command in [Command::Preferences, Command::SearchProject, Command::MissionControl] {
+	for command in
+		[Command::Preferences, Command::SearchProject, Command::MissionControl, Command::ParkedPanes]
+	{
 		let mut app = test_app(false);
 		let id = app.session.new_browser("https://example.com/", Where::Tab);
 		app.render();
+		if command == Command::ParkedPanes {
+			app.session
+				.new_browser("https://other.example/", Where::Beside);
+			app.render();
+			Command::ParkPane.run(&mut app);
+			assert_eq!(app.session.focus_id(), Some(id));
+		}
 		let font = app.session.settings.font_size;
 		command.run(&mut app);
 		app.render();

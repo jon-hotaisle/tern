@@ -103,11 +103,30 @@ impl RetainedComponent for Zoom {
 	}
 }
 
-/// The palette describes the command at its opener, where it will run.
-fn size_focus(app: &Tern) -> Option<NodeId> {
-	match app.palette.handle.filter(|h| h.is_open(&app.ui)) {
-		Some(handle) => handle.opener(&app.ui).filter(|&node| app.ui.contains(node)),
-		None => app.ui.focused(),
+/// What the size shortcuts will change when invoked from the palette.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum SizeTarget {
+	#[default]
+	Interface,
+	Editor,
+	Page,
+}
+
+pub(super) fn size_target(app: &Tern) -> SizeTarget {
+	if super::palette::is_open(app) {
+		return app.palette.size_target;
+	}
+	if editor_active(app) {
+		SizeTarget::Editor
+	} else if super::browser::focused(app)
+		&& !super::stage::surface_holds_keys(app)
+		&& !super::browser::content_overlay(app)
+		&& !super::files::has_focus(app)
+		&& !super::inspector_dock::has_focus(app)
+	{
+		SizeTarget::Page
+	} else {
+		SizeTarget::Interface
 	}
 }
 
@@ -122,10 +141,7 @@ fn editor_active(app: &Tern) -> bool {
 				return Some(file.mode);
 			}
 			let view = super::explorer::editor(app, pane.id)?;
-			app.ui
-				.inclusive_ancestors(size_focus(app)?)
-				.any(|n| n == view.root())
-				.then(|| view.mode())
+			view.contains_focus(&app.ui).then(|| view.mode())
 		});
 	matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex))
 }
@@ -135,20 +151,13 @@ fn editor_active(app: &Tern) -> bool {
 pub(super) fn page_target(app: &Tern) -> Option<(u64, f32)> {
 	let pane = app.session.focused()?;
 	let page = pane.page()?;
-	if size_focus(app).is_some_and(|node| super::browser::outside_page(app, node))
-		|| super::browser::content_overlay(app)
-		|| super::peek::is_open(app)
-		|| super::draft::is_open(app)
-	{
-		return None;
-	}
-	Some((pane.id, page.zoom))
+	(size_target(app) == SizeTarget::Page).then_some((pane.id, page.zoom))
 }
 
 /// Size shown by the phone's text stepper for the active view.
 pub fn font_size(app: &Tern) -> u16 {
 	let settings = &app.session.settings;
-	if editor_active(app) {
+	if size_target(app) == SizeTarget::Editor {
 		settings.files.font_size
 	} else {
 		settings.font_size
@@ -164,7 +173,7 @@ pub fn step_font(app: &mut Tern, by: Option<i16>) {
 		return;
 	}
 	let s = &app.session.settings;
-	if editor_active(app) {
+	if size_target(app) == SizeTarget::Editor {
 		let px = by.map_or(DEFAULT_FONT, |step| s.files.font_size.saturating_add_signed(step));
 		app.session.set_editor_font(px);
 	} else if let Some(step) = by {

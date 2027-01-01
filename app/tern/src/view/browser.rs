@@ -659,7 +659,7 @@ fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
 			&& let Some(focus) = doc.focused()
 		{
 			super::defer(doc, move |app| {
-				if app.ui.focused() == Some(focus) && outside_page(app, focus) {
+				if app.ui.focused() == Some(focus) && panel_focused(app) {
 					app.ui.blur();
 				}
 			});
@@ -1337,12 +1337,11 @@ fn actions(app: &mut Tern, id: u64, more: NodeId) {
 
 /// The browser can remain the active pane while a side panel owns the
 /// keyboard. Release native focus too, so a click back enters the page.
-pub(super) fn outside_page(app: &Tern, focus: NodeId) -> bool {
-	app.ui.inclusive_ancestors(focus).any(|n| {
-		(n == app.tree.root && super::files::is_open(app))
-			|| (n == super::prefs::root(app) && super::prefs::is_open(app))
-			|| (n == super::carly::root(app) && super::carly::is_open(app))
-	}) || super::inspector_dock::contains(app, focus)
+fn panel_focused(app: &Tern) -> bool {
+	super::files::has_focus(app)
+		|| super::inspector_dock::has_focus(app)
+		|| super::prefs::has_focus(app)
+		|| super::stage::carly_focused(app)
 }
 
 /// Whether one of Tern's overlays holds the keyboard over the stage, so no
@@ -1424,10 +1423,9 @@ pub fn sync(app: &mut Tern) {
 	// The find bar floating over the focused block keeps the keys it holds,
 	// and the window takes the next key of a sequence a chord began (a page
 	// with the keyboard would type `h` of `ctrl+b>h`).
-	let overlay = overlay_open(app)
-		|| app.ui.focused().is_some_and(|f| outside_page(app, f))
-		|| super::find::has_focus(app)
-		|| super::keys::sequence_under_way(&app.ui);
+	let overlay =
+		overlay_open(app) || super::find::has_focus(app) || super::keys::sequence_under_way(&app.ui);
+	let panel = panel_focused(app);
 	let away = away(app);
 	let focus = app.session.focus_id();
 	let pinch_to_page = pinch_to_page_active(app);
@@ -1452,7 +1450,8 @@ pub fn sync(app: &mut Tern) {
 			.is_some()
 	});
 	for (id, &web) in stage.registered_entries::<Browser>() {
-		let want = !overlay && !away && focus == Some(id) && ui.focused() != Some(web.field());
+		let want =
+			!overlay && !panel && !away && focus == Some(id) && ui.focused() != Some(web.field());
 		let tabs = session.pane(id).and_then(Pane::tabs);
 		let driven = automation.drives(id);
 		let pass_pinch = pinch_to_page

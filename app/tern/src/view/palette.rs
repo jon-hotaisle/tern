@@ -450,70 +450,72 @@ struct Item {
 #[derive(Default)]
 pub struct Palette {
 	/// Kit palette controller.
-	pub(super) handle: Option<PaletteHandle>,
+	pub(super) handle:      Option<PaletteHandle>,
 	/// What each listed source row is and draws, shared with the source
 	/// that fills it and the row slot that reads it.
-	rows:              Rows,
+	rows:                   Rows,
 	/// Group overflow counts shared with the group header slot.
-	groups:            Groups,
+	groups:                 Groups,
 	/// Suppresses redundant deferred input work during synchronous `set_query`.
-	sync_query:        Rc<Cell<bool>>,
+	sync_query:             Rc<Cell<bool>>,
 	/// A re-list a press held back ([`refresh`]).
-	stale:             bool,
+	stale:                  bool,
 	/// What it lists.
-	scope:             Scope,
+	scope:                  Scope,
 	/// Where ⌫ on an empty query goes from the Commands scope: the scope
 	/// `>` left (`None`: reached otherwise).
-	back:              Option<Scope>,
+	back:                   Option<Scope>,
 	/// The scope tablist and its tabs, parallel to [`Scope::TABS`].
-	scope_tabs:        TabsHandle,
-	/// The Files scope's walk.
-	walk:              Option<FileWalk>,
+	scope_tabs:             TabsHandle,
+	/// The Files scope's walk: its root, and the listing while it runs.
+	walk:                   Option<(PathBuf, crate::browse::Listing)>,
 	/// Files the walk found so far (relative to its root).
-	entries:           Vec<crate::browse::Entry>,
+	entries:                Vec<crate::browse::Entry>,
 	/// The Search scope's search.
-	search:            Search,
+	search:                 Search,
 	/// A search started while `search` shows an earlier one's outcome: it
 	/// keeps that outcome listed until it ends, its rows are all listed
 	/// ([`SEARCH_ROWS`]) or [`super::search::HOLD_MS`] pass, so typing
 	/// never blanks the list.
-	search_next:       Option<Search>,
+	search_next:            Option<Search>,
 	/// The Workspace Symbols scope's background query.
-	ws_symbols:        WorkspaceSymbolsState,
+	ws_symbols:             WorkspaceSymbolsState,
 	/// What each listed search row's label marks (set while the rows are
 	/// listed).
-	hit_marks:         RefCell<Vec<HitMarks>>,
+	hit_marks:              RefCell<Vec<HitMarks>>,
 	/// Tells as the Search scope's rows' colors land.
-	landed:            Landed,
+	landed:                 Landed,
 	/// What the empty list says instead of "Nothing matches" (the Search
 	/// scope's state), shared with its slot.
-	empty_note:        Rc<RefCell<Option<(String, String)>>>,
+	empty_note:             Rc<RefCell<Option<(String, String)>>>,
 	/// The files the listed rows open: file, line, column (set while the
 	/// rows are listed, which only reads the app).
-	targets:           std::cell::RefCell<Vec<FileTarget>>,
+	targets:                std::cell::RefCell<Vec<FileTarget>>,
 	/// The git rows listed (set while the rows are listed, which only
 	/// reads the app).
-	pub(crate) git:    std::cell::RefCell<super::git::palette::Listed>,
+	pub(crate) git:         std::cell::RefCell<super::git::palette::Listed>,
 	/// The plugins' rows whose `available` check passed at the last
 	/// listing ([`crate::plugins::palette_commands`]).
-	plugin_rows:       Vec<crate::plugins::Command>,
+	plugin_rows:            Vec<crate::plugins::Command>,
 	/// The versions ([`versions`]) `plugin_rows` were checked at.
-	plugins_at:        Option<(u64, u64, u64)>,
+	plugins_at:             Option<(u64, u64, u64)>,
 	/// Where focus was as the palette opened: the scope of [`Self::scoped`].
-	focus_scope:       Option<NodeId>,
+	focus_scope:            Option<NodeId>,
+	/// Size commands describe the surface that opened the palette.
+	pub(super) size_target: super::zoom::SizeTarget,
 	/// The plugin block that held focus before the palette took it.
-	focus_block:       Option<String>,
+	focus_block:            Option<String>,
 	/// The labelled actions plugin UIs claim for that focus, innermost
 	/// first ([`tern_plugins::replica::ScopedAction::in_scope`]); none
 	/// claims its chord in the window's keymap.
-	scoped:            Vec<tern_plugins::replica::ScopedAction>,
+	scoped:                 Vec<tern_plugins::replica::ScopedAction>,
 	/// The plugin block types (`plugin.block`) the listed "New … block"
 	/// rows open (set while the rows are listed, which only reads the app).
-	plugin_blocks:     std::cell::RefCell<Vec<String>>,
+	plugin_blocks:          std::cell::RefCell<Vec<String>>,
 	/// The commands the listed "New … block" agent rows run (set while the
 	/// rows are listed).
 	#[cfg(desktop)]
-	agent_blocks:      std::cell::RefCell<Vec<String>>,
+	agent_blocks:           std::cell::RefCell<Vec<String>>,
 }
 
 impl Palette {
@@ -1401,6 +1403,7 @@ pub fn open(app: &mut Tern) {
 		// palette taking focus must not change them.
 		let focus = app.ui.focused();
 		app.palette.focus_scope = focus;
+		app.palette.size_target = super::zoom::size_target(app);
 		app.palette.focus_block = crate::plugins::focused_block(app).map(str::to_owned);
 		app.palette.scoped = focus
 			.map(|f| tern_plugins::replica::ScopedAction::in_scope(&app.ui, f))
