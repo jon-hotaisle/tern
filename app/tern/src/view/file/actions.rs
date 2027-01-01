@@ -141,6 +141,7 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 			bind::choose_mode(app, id, true);
 			app.session.set_file_kind(id, Kind::Code);
 			app.session.set_file_mode(id, Mode::Text);
+			app.session.remember_block_mode(id);
 		},
 		FileAction::ToggleWrap => toggle_wrap(app, id),
 		FileAction::CopyPath => copy_text(app, &file.path.to_string_lossy()),

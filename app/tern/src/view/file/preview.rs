@@ -83,10 +83,54 @@ pub(in crate::view) fn preview_file(
 			Err(err) => return finish(app, Err(failure(&err))),
 		};
 		let kind = stencil_editor::sniff(&file.path, &head);
-		let asked = file.clone();
-		let read = move |app: &mut Tern, changed: Option<String>| {
-			if !begin(app, kind, size) {
-				return;
+		// A player gets a path or stream, neither of which can feed Hex.
+		// Use the bounded binary preview instead of copying the whole movie.
+		let kind = if matches!(kind, Kind::Audio | Kind::Video)
+			&& app.session.settings.files.file_mode(&file.path) == Some(Mode::Hex)
+		{
+			Kind::Hex
+		} else {
+			kind
+		};
+		if !begin(app, kind, size) {
+			return;
+		}
+		let source = ReadFrom::here(file.host, false, kind);
+		if source == ReadFrom::Nowhere && kind == Kind::Audio {
+			return finish(app, Err(browser_player_failure()));
+		}
+		let limit = if source == ReadFrom::Memory {
+			WEB_VIDEO_MAX
+		} else {
+			stencil_code::limits::FULL
+		};
+		let done = move |app: &mut Tern, data: Result<PreviewData, wire::Error>| {
+			finish(app, data.map(|data| (kind, size, data)).map_err(|e| failure(&e)));
+		};
+		if kind == Kind::External {
+			done(app, Ok(PreviewData::External));
+		} else if matches!(kind, Kind::Audio | Kind::Video) && source == ReadFrom::Disk {
+			done(app, Ok(PreviewData::Player(None)));
+		} else if !kind.is_text() && kind != Kind::Hex && size > limit {
+			done(app, Ok(PreviewData::TooLarge));
+		} else if matches!(kind, Kind::Audio | Kind::Video) && source == ReadFrom::Copy {
+			stream_copy(app, owner, &file, head, size, move |app, copy| {
+				done(app, copy.map(|c| PreviewData::Player(Some(c))));
+			});
+		} else {
+			let end = size.min(if kind == Kind::Hex {
+				HEX_BYTES
+			} else if kind.is_text() {
+				TEXT_BYTES
+			} else {
+				size
+			});
+			if head.len() as u64 >= end {
+				done(app, Ok(PreviewData::Bytes(head)));
+			} else {
+				read_through(app, owner, &file, head, end, move |app, read| {
+					done(app, read.map(|(bytes, _)| PreviewData::Bytes(bytes)));
+				});
 			}
 			let source = ReadFrom::here(file.host, false, kind);
 			if source == ReadFrom::Nowhere && kind == Kind::Audio {

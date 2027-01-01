@@ -512,6 +512,23 @@ fn explicit_mode_choices_outlast_line_links_and_glimpse_reuse() {
 	until_text(&mut app, next, "a: 1\nb: 2\n");
 	assert_eq!(mode(&app, next), Mode::Outline);
 }
+
+#[test]
+fn opening_as_text_after_hex_restores_text_for_the_next_source_file() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let first = file_in(dir.path(), "main.rs", "fn main() {}\n");
+	let id = open_row(&mut app, &first, Where::Tab);
+	until_text(&mut app, id, "fn main() {}\n");
+	action(&mut app, id, FileAction::ViewAsHex);
+	assert_eq!(app.session.settings.files.file_mode(&first.path), Some(Mode::Hex));
+	action(&mut app, id, FileAction::ViewAsText);
+	let next = file_in(dir.path(), "other.rs", "fn other() {}\n");
+	let next = open_row(&mut app, &next, Where::Tab);
+	until_text(&mut app, next, "fn other() {}\n");
+	assert_eq!(app.session.pane(next).unwrap().file().unwrap().mode, Mode::Text);
+}
+
 /// Source and Rendered swap the text and the page in one block, which stays
 /// the glimpse, and a glimpse switched to its source is kept as that.
 #[test]

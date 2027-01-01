@@ -191,7 +191,7 @@ pub(crate) fn target_for_head(
 		// opt in or out; binary headers and source links take precedence.
 		return match settings.files.file_mode(path) {
 			Some(Mode::Text | Mode::Source | Mode::Outline | Mode::Hex) => TargetKind::File,
-			Some(Mode::Table) => TargetKind::TextTable,
+			Some(Mode::Table) if primary == FileType::Jsonl => TargetKind::Sqlite,
 			_ if primary != FileType::Jsonl => TargetKind::TextTable,
 			_ if settings.sqlite.configured_name(path) => TargetKind::Sqlite,
 			_ => TargetKind::File,
@@ -370,7 +370,7 @@ mod target_tests {
 			.view_modes
 			.insert("jsonl".into(), "table".into());
 		assert_eq!(classify_target(&csv, false, &settings), TargetKind::File);
-		assert_eq!(classify_target(&events, false, &settings), TargetKind::TextTable);
+		assert_eq!(classify_target(&events, false, &settings), TargetKind::Sqlite);
 		assert_eq!(classify_target(&events, true, &settings), TargetKind::File);
 		std::fs::write(&csv, b"SQLite format 3\0and the rest").unwrap();
 		assert_eq!(classify_target(&csv, false, &settings), TargetKind::Sqlite);
