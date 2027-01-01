@@ -360,6 +360,7 @@ still apply. Ordinary plugin globals and budgets are unchanged.
 ```lua
 tern.kv.get: (key: string) -> any
 tern.kv.set: (key: string, value: any) -> ()
+tern.kv.locked: <T>(fn: () -> T) -> T -- host only
 ```
 
 A persistent map of JSON values in `<data>/kv.json`. It is a plain file:
@@ -383,6 +384,12 @@ keeps the map in memory and reads `kv.json` again when its modification
 time or length changed, so `get` sees other VMs' writes and `set` changes
 the current map instead of writing back a stale copy. Simultaneous sets
 from two VMs race; the last rename wins.
+
+Host halves can use `locked(fn)` to serialize a read and its edits with
+other `locked` callbacks for the same plugin, even across processes.
+Keep the callback short and synchronous. It returns one value; it cannot
+nest or await. Already completed writes are not rolled back on error.
+Ordinary `set` calls outside the lock don't participate.
 
 The window half never waits long for the disk: `get` answers from the last read
 when looking at the file takes over 50 ms, and raises `timed out` when the

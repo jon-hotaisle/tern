@@ -1489,6 +1489,7 @@ impl Screen {
 			surface.paged = None;
 		}
 		surface.closed = false;
+		surface.adoptions += 1;
 		surface.seq = 0;
 		surface.acked = 0;
 		surface.quiet = quiet;
