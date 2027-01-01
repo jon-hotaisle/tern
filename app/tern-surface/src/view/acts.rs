@@ -702,8 +702,9 @@ pub fn queue_edit_paste(st: &mut State, id: &str, from: usize, mods: Modifiers) 
 
 /// An inline link, not the `href` of a whole node (a tool card, for example).
 fn inline_link(ui: &stencil_ui::Document, target: NodeId) -> Option<String> {
-	let inline = ui.closest(target, "a[href],.ilink,.sf-link")?;
-	stencil_termview::link_at(ui, inline)
+	ui.closest(target, "a[href],.ilink,.sf-link,.sf-cite,.sf-cite-list .src")?;
+	// Each numbered chip inside a citation carries its own destination.
+	stencil_termview::link_at(ui, target)
 }
 
 /// A plain mouse press can drag the address regardless of the click setting.
