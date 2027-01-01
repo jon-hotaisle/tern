@@ -2488,7 +2488,9 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 				let arm = Arm::new(Vec2::new(x, y), threshold, axis);
 				view.drag = Some(Drag { key, origin: None, arm, grab, mark: None });
 				ui.toggle_class(view.strip, "transferring", view.transfers == TabTransfers::Both);
-				if !pan {
+				// Touch already has implicit capture. Let the recognizer
+				// award a drag near the top edge to the pane grip.
+				if ev.pointer.kind != stencil_ui::PointerType::Touch {
 					ui.set_pointer_capture(view.strip);
 				}
 			});
