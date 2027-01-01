@@ -188,7 +188,11 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 	let page = pages
 		&& crate::session::SHOWS_PAGES
 		&& open.line.is_none()
-		&& matches!(T::from_path(&open.file.path), Some(T::Html | T::Xhtml));
+		&& matches!(T::from_path(&open.file.path), Some(T::Html | T::Xhtml))
+		&& !matches!(
+			app.session.settings.files.file_mode(&open.file.path),
+			Some(Mode::Text | Mode::Hex)
+		);
 	let glimpse = app.session.glimpse().map(|g| g.pane);
 	let looked = glimpse.filter(|&id| shown_file(app, id).as_ref() == Some(&open.file));
 	// Opened to stay, the page the glimpse shows is kept there; for another
@@ -308,6 +312,12 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 		&& !stencil_db::format::JSONL.names(&open.file.path)
 		&& app
 			.session
+			.settings
+			.files
+			.preferred_mode(Kind::Data, &open.file.path)
+			.is_none()
+		&& app
+			.session
 			.pane(opened.id)
 			.and_then(Pane::file)
 			.map(|b| b.kind)
@@ -389,6 +399,7 @@ pub(super) fn show_page(app: &mut Tern, id: u64) {
 	let Some(doc) = app.files.doc_of_block(id).filter(|d| has_page(d)) else {
 		return;
 	};
+	app.session.remember_file_mode(&file.path, Mode::Rendered);
 	if !dirty && !app.files.unsaved(doc) {
 		let route = Route {
 			epoch,
@@ -457,6 +468,7 @@ pub(in crate::view) fn show_source(app: &mut Tern, id: u64) {
 			);
 			return;
 		}
+		app.session.remember_file_mode(&file.path, Mode::Text);
 		let tabs = app.session.pane(id).and_then(Pane::tabs);
 		if tabs.is_some_and(|tabs| tabs.len() > 1) {
 			app.session.focus(id);
@@ -604,7 +616,7 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 		sqlite::{SqliteBlock, Start, Startup, Target},
 	};
 	let ty = T::detect(&file.path, None, head.unwrap_or_default());
-	let kind = target_for_head(&file.path, ty, head, route.at_line, &app.session.settings.sqlite);
+	let kind = target_for_head(&file.path, ty, head, route.at_line, &app.session.settings);
 	let page = route.page && head.is_some() && matches!(ty, Some(T::Html | T::Xhtml));
 	let url = page.then(|| paths::page_url(&file)).flatten();
 	let dir = file.dir();
@@ -660,7 +672,7 @@ pub(in crate::view) fn open_source(app: &mut Tern, open: Open) -> Option<u64> {
 	let opened = app.session.open_file(&open)?;
 	app.files.routes.remove(&opened.id);
 	bind::choose_mode(app, opened.id, false);
-	app.session.set_file_mode(opened.id, Mode::Source);
+	app.session.set_file_source(opened.id);
 	if let Some(under) = app.session.covered(opened.id) {
 		phone::cover(app, under);
 	}

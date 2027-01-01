@@ -66,7 +66,10 @@ use super::{
 	Tern,
 	file::{self, FileRef, Open, TEXT_BYTES, Where},
 };
-use crate::{session::file::line_mode, settings::FilesSide};
+use crate::{
+	session::file::opening_mode,
+	settings::{FileSettings, FilesSide},
+};
 
 /// The id the peek's file view and web page are hosted under (no block
 /// has it).
@@ -121,12 +124,11 @@ enum Target {
 
 impl Target {
 	/// The mode the peek shows it in once it is known to be `kind`: a
-	/// link's lines in one that has them ([`line_mode`]).
-	fn mode(&self, kind: Kind, rendered: bool) -> Mode {
-		let mode = kind.default_mode(rendered);
+	/// link's lines in one that has them ([`opening_mode`]).
+	fn mode(&self, kind: Kind, settings: &FileSettings) -> Mode {
 		match self {
-			Self::File(file, Some(line), _) => line_mode(kind, &file.path, mode, *line),
-			_ => mode,
+			Self::File(file, line, _) => opening_mode(kind, &file.path, settings, *line),
+			Self::Url(_) => kind.default_mode(settings.markdown_rendered),
 		}
 	}
 }
@@ -561,7 +563,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 			}
 		},
 		Target::File(file, ..) => {
-			let mode = target.mode(kind, app.session.settings.files.markdown_rendered);
+			let mode = target.mode(kind, &app.session.settings.files);
 			let preview = mount_view(app, card_body, kind, mode);
 			if let Some(pop) = app.quicklook.pop.as_mut() {
 				pop.preview = Some(preview);
@@ -600,6 +602,13 @@ fn mount_view(app: &mut Tern, body: NodeId, kind: Kind, mode: Mode) -> Preview {
 			match event {
 				EditorAction::File(what) => action(app, what),
 				EditorAction::Mode(mode) => {
+					if let Some(pop) = &app.quicklook.pop
+						&& let Target::File(file, ..) = &pop.target
+						&& !file.is_note()
+						&& pop.kind.modes(true).contains(&mode)
+					{
+						app.session.remember_file_mode(&file.path, mode);
+					}
 					handle.with(&mut app.ui, |ui, view, doc| view.set_mode(ui, doc.as_deref(), mode));
 				},
 				other => file::editor_host::dispatch(app, BLOCK, other),
@@ -748,7 +757,7 @@ fn show_row(
 	let kind = file::shown_kind(&app.session.settings, Kind::guess(&file.path));
 	let label = tr!("stage.quicklook.peek_2", name = AsRef::<str>::as_ref(&name));
 	let rendered = app.session.settings.files.markdown_rendered;
-	let mode = kind.default_mode(rendered);
+	let mode = opening_mode(kind, &file.path, &app.session.settings.files, None);
 	let ui = &mut app.ui;
 	// The card's own nodes: the kept shell's, back on the document where a
 	// new card is put, else mounted.
@@ -1157,14 +1166,13 @@ fn take_ready(app: &mut Tern) {
 /// The file turned out to be `kind` (its bytes say): the view follows.
 fn set_kind(app: &mut Tern, kind: Kind) {
 	let kind = file::shown_kind(&app.session.settings, kind);
-	let rendered = app.session.settings.files.markdown_rendered;
 	let Tern { ui, quicklook, .. } = app;
 	let Some(pop) = quicklook.pop.as_mut() else {
 		return;
 	};
 	if pop.kind != kind {
 		pop.kind = kind;
-		let mode = pop.target.mode(kind, rendered);
+		let mode = pop.target.mode(kind, &app.session.settings.files);
 		if let Some(preview) = &pop.preview {
 			preview
 				.handle

@@ -55,6 +55,7 @@ pub(super) fn offers_table(doc: &super::Doc) -> bool {
 pub(super) fn table_mode(app: &mut Tern, id: u64) {
 	if app.files.doc_of_block(id).is_some_and(offers_table) {
 		show_table_mode(app, id);
+		app.session.remember_block_mode(id);
 		app.render();
 	}
 }

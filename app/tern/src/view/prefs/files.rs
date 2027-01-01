@@ -337,8 +337,15 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 			(true, &stencil_i18n::tr!("prefs.files.rendered")),
 			(false, &stencil_i18n::tr!("prefs.files.source")),
 		],
-		|s| s.files.markdown_rendered,
-		|s, v| s.files.markdown_rendered = v,
+		|s| match s.files.view_modes.get("md").map(String::as_str) {
+			Some("rendered") => true,
+			Some("source") => false,
+			_ => s.files.markdown_rendered,
+		},
+		|s, v| {
+			s.files.view_modes.remove("md");
+			s.files.markdown_rendered = v;
+		},
 	);
 	switch(
 		doc,

@@ -366,6 +366,14 @@ pub(in crate::view) fn mode(app: &mut Tern, id: u64, mode: Mode) {
 	}
 	bind::choose_mode(app, id, false);
 	app.session.set_file_mode(id, mode);
+	if app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.is_some_and(|b| b.mode == mode)
+	{
+		app.session.remember_block_mode(id);
+	}
 	app.render();
 }
 

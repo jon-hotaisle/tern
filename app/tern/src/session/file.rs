@@ -22,6 +22,7 @@
 //! first heading or line ([`note_title`]).
 
 use std::{
+	borrow::Cow,
 	path::{Path, PathBuf},
 	sync::atomic::{AtomicU64, Ordering},
 };
@@ -41,6 +42,7 @@ use crate::view::services::Capability;
 use crate::{
 	files::wire::{NOTE_PREFIX, note_id},
 	layout::{Axis, Dir},
+	settings::FileSettings,
 };
 
 /// A file on a host: identity is (host, canonical path), canonicalized by
@@ -797,7 +799,55 @@ fn kind_of(file: &FileRef, rendered: bool) -> (Kind, Mode) {
 		return (Kind::Markdown, Kind::Markdown.default_mode(true));
 	}
 	let kind = Kind::guess(&file.path);
-	(kind, opening_mode(kind, &file.path, rendered, None))
+	(kind, default_mode(kind, &file.path, rendered))
+}
+
+/// Aliases share a choice (e.g. yml and yaml). Named formats such as
+/// package.json and GitHub workflows have their own controls.
+fn view_key(path: &Path) -> Option<Cow<'_, str>> {
+	if let Some(ty) = FileType::from_path(path) {
+		return Some(Cow::Borrowed(ty.extension().unwrap_or_else(|| ty.label())));
+	}
+	let ext = path.extension()?.to_str()?;
+	if ext.is_empty() {
+		return None;
+	}
+	Some(if ext.bytes().any(|b| b.is_ascii_uppercase()) {
+		Cow::Owned(ext.to_ascii_lowercase())
+	} else {
+		Cow::Borrowed(ext)
+	})
+}
+
+impl FileSettings {
+	pub(crate) fn file_mode(&self, path: &Path) -> Option<Mode> {
+		if self.view_modes.is_empty() {
+			return None;
+		}
+		Mode::parse(self.view_modes.get(view_key(path)?.as_ref())?)
+	}
+
+	/// A viewer may offer fewer modes than a standalone block, or a file's
+	/// contents may disagree with its name.
+	pub(crate) fn preferred_mode(&self, kind: Kind, path: &Path) -> Option<Mode> {
+		self
+			.file_mode(path)
+			.filter(|m| kind.modes(true).contains(m))
+	}
+
+	fn mode_change(&self, path: &Path, mode: Mode) -> Option<(String, String)> {
+		let key = view_key(path)?;
+		(self.view_modes.get(key.as_ref()).map(String::as_str) != Some(mode.name()))
+			.then(|| (key.into_owned(), mode.name().to_owned()))
+	}
+}
+
+fn default_mode(kind: Kind, path: &Path, rendered: bool) -> Mode {
+	if kind == Kind::Data && stencil_db::format::JSONL.names(path) {
+		Mode::Outline
+	} else {
+		kind.default_mode(rendered)
+	}
 }
 
 /// The default presentation of a file block opened by a window or the
@@ -806,14 +856,12 @@ fn kind_of(file: &FileRef, rendered: bool) -> (Kind, Mode) {
 pub(crate) fn opening_mode(
 	kind: Kind,
 	path: &Path,
-	rendered: bool,
+	files: &FileSettings,
 	line: Option<LineRange>,
 ) -> Mode {
-	let mode = if kind == Kind::Data && stencil_db::format::JSONL.names(path) {
-		Mode::Outline
-	} else {
-		kind.default_mode(rendered)
-	};
+	let mode = files
+		.preferred_mode(kind, path)
+		.unwrap_or_else(|| default_mode(kind, path, files.markdown_rendered));
 	line.map_or(mode, |line| line_mode(kind, path, mode, line))
 }
 
@@ -1132,6 +1180,42 @@ impl Session {
 		self.touch();
 	}
 
+	/// Only a user choice writes a default. Reveals, line links, automatic
+	/// kind changes and restoration all set modes without going through here.
+	pub(crate) fn remember_block_mode(&mut self, id: u64) {
+		if let Some(block) = self.pane(id).and_then(Pane::file)
+			&& !block.is_note()
+			&& let Some((key, mode)) = self
+				.settings
+				.files
+				.mode_change(&block.file.path, block.mode)
+		{
+			self.settings.files.view_modes.insert(key, mode);
+			self.save_settings();
+		}
+	}
+
+	pub(crate) fn remember_file_mode(&mut self, path: &Path, mode: Mode) {
+		if let Some((key, value)) = self.settings.files.mode_change(path, mode) {
+			self.settings.files.view_modes.insert(key, value);
+			self.save_settings();
+		}
+	}
+
+	/// A direct request for source overrides the saved view, including Hex.
+	pub(crate) fn set_file_source(&mut self, id: u64) {
+		if let Some(block) = self.pane(id).and_then(Pane::file) {
+			self.set_file_mode(
+				id,
+				if block.kind == Kind::Code {
+					Mode::Text
+				} else {
+					Mode::Source
+				},
+			);
+		}
+	}
+
 	/// Shows file block `id` in `mode` (when its kind allows it).
 	pub fn set_file_mode(&mut self, id: u64, mode: Mode) {
 		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
@@ -1149,17 +1233,32 @@ impl Session {
 	/// applies, else takes the kind's default; content found binary always
 	/// shows its bytes (there is no text for the Text mode its name chose).
 	pub fn set_file_kind(&mut self, id: u64, kind: Kind) {
-		let rendered = self.settings.files.markdown_rendered;
-		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut)
-			&& block.kind != kind
-		{
-			block.kind = kind;
-			if kind == Kind::Hex || !kind.modes(rendered).contains(&block.mode) {
-				let line = block.goto.map(|(line, _)| line);
-				block.mode = opening_mode(kind, &block.file.path, rendered, line);
-			}
-			self.touch();
-		}
+		let Some(block) = self
+			.pane(id)
+			.and_then(Pane::file)
+			.filter(|b| b.kind != kind)
+		else {
+			return;
+		};
+		let mode = if kind == Kind::Hex {
+			Mode::Hex
+		} else if kind.modes(true).contains(&block.mode) {
+			block.mode
+		} else {
+			opening_mode(
+				kind,
+				&block.file.path,
+				&self.settings.files,
+				block.goto.map(|(line, _)| line),
+			)
+		};
+		let block = self
+			.pane_mut(id)
+			.and_then(Pane::file_mut)
+			.expect("file block");
+		block.kind = kind;
+		block.mode = mode;
+		self.touch();
 	}
 
 	/// Every block showing `file` starts over on it as a fresh open does:
@@ -1171,6 +1270,11 @@ impl Session {
 		for block in self.panes.iter_mut().filter_map(Pane::file_mut) {
 			if &block.file == file {
 				block.reset(rendered);
+				if !block.is_note()
+					&& let Some(mode) = self.settings.files.preferred_mode(block.kind, &file.path)
+				{
+					block.mode = mode;
+				}
 				any = true;
 			}
 		}
@@ -1217,6 +1321,7 @@ impl Session {
 			block.forward.push(old);
 		}
 		block.reset(rendered);
+		self.apply_file_mode(id);
 		self.touch();
 		true
 	}
@@ -1405,6 +1510,18 @@ impl Session {
 			.map(|&(id, _)| id)
 	}
 
+	fn apply_file_mode(&mut self, id: u64) {
+		if let Some(block) = self.pane(id).and_then(Pane::file)
+			&& !block.is_note()
+			&& let Some(mode) = self
+				.settings
+				.files
+				.preferred_mode(block.kind, &block.file.path)
+		{
+			self.set_file_mode(id, mode);
+		}
+	}
+
 	/// Block `id` starts showing `file`; one showing a page becomes a file
 	/// block, the pane staying where it is.
 	fn retarget(&mut self, id: u64, file: FileRef, rendered: bool) {
@@ -1416,6 +1533,7 @@ impl Session {
 			Body::File(block) => block.show(file, rendered),
 			body => *body = Body::File(Box::new(FileBlock::new(file, rendered))),
 		}
+		self.apply_file_mode(id);
 	}
 
 	/// Source: browser block `id` shows the text of `file`, whose page it
@@ -1442,8 +1560,9 @@ impl Session {
 		let new = self.add_file_block(file, self.settings.files.markdown_rendered, false);
 		// The SQLite switch explicitly requests the source, even for files
 		// which would normally open in their outline.
-		self.set_file_mode(new, Mode::Source);
+		self.set_file_source(new);
 		self.swap_pane(id, new);
+		self.remember_block_mode(new);
 		Some(new)
 	}
 
@@ -1453,6 +1572,14 @@ impl Session {
 		let id = self.id_on(file.host);
 		let note = file.is_note();
 		let mut block = FileBlock::new(file, rendered);
+		if !note
+			&& let Some(mode) = self
+				.settings
+				.files
+				.preferred_mode(block.kind, &block.file.path)
+		{
+			block.mode = mode;
+		}
 		block.preview = preview;
 		let mut pane = Pane::file_block(id, block);
 		if note {

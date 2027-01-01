@@ -494,6 +494,24 @@ fn a_glimpsed_page_opened_to_stay_is_kept_as_the_page() {
 	}
 }
 
+#[test]
+fn explicit_mode_choices_outlast_line_links_and_glimpse_reuse() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = |name| file_in(dir.path(), name, "a: 1\nb: 2\n");
+	let mode = |app: &Tern, id| app.session.pane(id).and_then(Pane::file).unwrap().mode;
+	let first = open_row(&mut app, &file("one.yaml"), Where::Glimpse);
+	until_text(&mut app, first, "a: 1\nb: 2\n");
+	editor_host::mode(&mut app, first, Mode::Outline);
+	let mut link = Open::new(file("link.yml"), Where::Tab);
+	link.line = Some(stencil_code::LineRange::new(1, 2));
+	let linked = open(&mut app, link).unwrap();
+	until_text(&mut app, linked, "a: 1\nb: 2\n");
+	assert_eq!(mode(&app, linked), Mode::Source);
+	let next = open_row(&mut app, &file("next.yml"), Where::Glimpse);
+	until_text(&mut app, next, "a: 1\nb: 2\n");
+	assert_eq!(mode(&app, next), Mode::Outline);
+}
 /// Source and Rendered swap the text and the page in one block, which stays
 /// the glimpse, and a glimpse switched to its source is kept as that.
 #[test]

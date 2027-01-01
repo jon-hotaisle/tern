@@ -144,6 +144,48 @@ fn saves_only_values_off_their_defaults() {
 
 #[cfg(native)]
 #[test]
+fn saved_file_modes_follow_file_types_across_restarts_not_editor_kinds() {
+	use stencil_code::Mode;
+
+	use crate::session::{
+		Pane, Session,
+		file::{FileRef, Open, Where},
+	};
+	let profile = tempfile::tempdir().unwrap();
+	let dir = profile.path().to_path_buf();
+	let open = |s: &mut Session, name: &str| {
+		s.open_file(&Open::new(FileRef::local(dir.join(name)), Where::Tab))
+			.unwrap()
+			.id
+	};
+	let mode = |s: &Session, id| s.pane(id).and_then(Pane::file).unwrap().mode;
+	let mut s = Session::new(Settings::load_from(&dir), dir.clone(), true);
+	let yaml = open(&mut s, "settings.yml");
+	s.set_file_mode(yaml, Mode::Outline);
+	s.remember_block_mode(yaml);
+	let workflow = open(&mut s, ".github/workflows/check.yml");
+	assert_eq!(mode(&s, workflow), Mode::Form);
+	s.set_file_mode(workflow, Mode::Source);
+	s.remember_block_mode(workflow);
+	write(&dir, s.settings.changes().unwrap()).unwrap();
+
+	let mut s = Session::new(Settings::load_from(&dir), dir.clone(), true);
+	let a = open(&mut s, "another.YAML");
+	let b = open(&mut s, "another.json");
+	let c = open(&mut s, ".github/workflows/build.yaml");
+	assert_eq!(mode(&s, a), Mode::Outline);
+	assert_eq!(mode(&s, b), Mode::Source);
+	assert_eq!(mode(&s, c), Mode::Source);
+	let d = open(&mut s, "third.yml");
+	s.set_file_mode(d, Mode::Source);
+	s.remember_block_mode(d);
+	let e = open(&mut s, "fourth.yaml");
+	assert_eq!(mode(&s, e), Mode::Source);
+	assert_eq!(mode(&s, a), Mode::Outline, "other open views are untouched");
+}
+
+#[cfg(native)]
+#[test]
 fn saved_default_files_view_does_not_override_a_restored_blocks_view() {
 	use crate::session::{Pane, Session, attach::SavedPane, explorer::ViewMode, file::Where};
 

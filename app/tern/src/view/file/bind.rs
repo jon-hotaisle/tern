@@ -550,9 +550,10 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 		if block.kind == kind {
 			continue;
 		}
-		let rendered = session.settings.files.markdown_rendered;
-		let opening = |k| crate::session::file::opening_mode(k, &block.file.path, rendered, None);
-		let default = (choice.is_none()
+		let opening =
+			|k| crate::session::file::opening_mode(k, &block.file.path, &session.settings.files, None);
+		let default = (kind != Kind::Hex
+			&& choice.is_none()
 			&& !block.saved_view
 			&& block.goto.is_none()
 			&& block.mode == opening(block.kind))
