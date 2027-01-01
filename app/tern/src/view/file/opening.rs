@@ -275,9 +275,8 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 		} else if let Some(text) = doc.and_then(|d| d.text.clone()) {
 			app.files.routes.remove(&opened.id);
 			let text = text.borrow();
-			let n = text
-				.text
-				.floor_char(text.text.len().min(stencil_filetype::HEAD_BYTES));
+			let limit = super::record::head_bytes(text.meta.stored.bom);
+			let n = text.text.floor_char(text.text.len().min(limit));
 			let head = text.text.text(0..n);
 			// A held rope is already decoded. Don't mistake that prefix for
 			// the bytes the UTF-8-only JSON reader will see on disk.

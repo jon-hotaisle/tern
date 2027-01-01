@@ -28,6 +28,12 @@ use crate::{
 /// The cross-fade as ↑ ↓ step rows (ms).
 const STEP_MS: f64 = 200.0;
 
+/// The decoded prefix has lost its BOM; account for those bytes so the
+/// same JSON records fit in the opening probe on disk and in memory.
+pub(super) const fn head_bytes(utf8_bom: bool) -> usize {
+	stencil_filetype::HEAD_BYTES - if utf8_bom { '\u{feff}'.len_utf8() } else { 0 }
+}
+
 /// Whether this file offers a text table, using the bound document (never
 /// a client-side read of a path on another host).
 pub(super) fn offers_table(doc: &super::Doc) -> bool {
@@ -58,7 +64,7 @@ pub(super) fn offers_table(doc: &super::Doc) -> bool {
 	}
 	let end = text
 		.text
-		.floor_char(text.text.len().min(stencil_filetype::HEAD_BYTES));
+		.floor_char(text.text.len().min(head_bytes(text.meta.stored.bom)));
 	format.matches_content(text.text.text(0..end).as_bytes())
 }
 

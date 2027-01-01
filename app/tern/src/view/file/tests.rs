@@ -602,6 +602,20 @@ fn utf16_json_is_editable_but_not_a_utf8_table() {
 }
 
 #[test]
+fn table_switch_and_reopen_inspect_the_same_json_prefix_with_a_bom() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	for (name, fits) in [("inside.json", true), ("outside.json", false)] {
+		let spaces = stencil_filetype::HEAD_BYTES - 4 - usize::from(fits);
+		let records = format!("{}[{{}}]", " ".repeat(spaces));
+		let file = file_in(dir.path(), name, &format!("\u{feff}{records}"));
+		let id = open_source(&mut app, Open::new(file.clone(), Where::Tab)).unwrap();
+		until_text(&mut app, id, &records);
+		assert_eq!(record::offers_table(app.files.doc_of_block(id).unwrap()), fits);
+	}
+}
+
+#[test]
 fn json_tables_cannot_be_selected_for_lossy_text_or_utf16_archives() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());
