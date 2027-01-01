@@ -919,14 +919,16 @@ enum Face {
 #[derive(Clone, Copy, Debug)]
 struct Drag {
 	/// The tab's key.
-	key:  u64,
+	key:    u64,
+	/// Restore the position if the live reorder is canceled.
+	origin: usize,
 	/// The press.
-	arm:  Arm,
+	arm:    Arm,
 	/// The pointer's distance from the tab's left edge as pressed (window
 	/// px).
-	grab: f32,
+	grab:   f32,
 	/// The destination strip's gap indicator, if outside this strip.
-	mark: Option<NodeId>,
+	mark:   Option<NodeId>,
 }
 
 /// A kept still standing in for a page until its first frame
@@ -1284,6 +1286,11 @@ impl BrowserView {
 			let old = std::mem::replace(&mut self.tabs, tabs.clone());
 			self.render(ui, &old);
 		}
+	}
+
+	/// Whether the strip holds the press for a reorder or transfer.
+	pub const fn dragging_tab(&self) -> bool {
+		self.drag.is_some()
 	}
 
 	/// Lets tabs move between this view and other views that allow it.
@@ -2405,7 +2412,8 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 					Axis::Horizontal
 				};
 				let arm = Arm::new(Vec2::new(x, y), DRAG_PX, axis);
-				view.drag = Some(Drag { key, arm, grab, mark: None });
+				let origin = view.tabs.shown_index();
+				view.drag = Some(Drag { key, origin, arm, grab, mark: None });
 				ui.toggle_class(view.strip, "transferring", view.transfers == TabTransfers::Both);
 				ui.set_pointer_capture(view.strip);
 			});
@@ -2541,7 +2549,7 @@ pub fn cancel_tab_drag(doc: &mut Document) -> bool {
 /// The press on a tab of the view's strip ended: a dragged tab settles
 /// into its place.
 fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
-	let transfer = with_view(doc, root, |ui, view| {
+	let action = with_view(doc, root, |ui, view| {
 		let drag = view.drag.take()?;
 		ui.remove_class(view.strip, "transferring");
 		if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
@@ -2550,13 +2558,22 @@ fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 		let tab = view.views.iter().find(|t| t.key == drag.key)?;
 		ui.remove_class(tab.head, "drag");
 		ui.style(tab.head).clear(P::Transform);
+		let Some(ev) = ev else {
+			let origin = drag.origin.min(view.tabs.len() - 1);
+			if view.tabs.index(drag.key)? == origin {
+				return None;
+			}
+			let edit = TabEdit::Move(drag.key, origin);
+			view.edit(ui, edit);
+			return Some(BrowserAction::EditTabs(edit));
+		};
 		if view.transfers != TabTransfers::Both || !drag.arm.active() {
 			return None;
 		}
-		let (to, at, _) = destination(ui, root, ev?)?;
+		let (to, at, _) = destination(ui, root, ev)?;
 		Some(BrowserAction::Transfer { tab: drag.key, to, at })
 	});
-	if let Some(Some(action)) = transfer {
+	if let Some(Some(action)) = action {
 		doc.emit(root, action);
 	}
 }

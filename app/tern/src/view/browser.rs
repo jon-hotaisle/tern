@@ -1568,6 +1568,9 @@ pub fn sync(app: &mut Tern) {
 			let shown = view.page();
 			for (tab, page) in view.pages() {
 				ui.web_focus(page, want && page == shown);
+				if ui.web_slot(page).is_some() {
+					ui.set_web_escapes(page, view.dragging_tab() && page == shown);
+				}
 				ui.set_web_popups(page, !driven);
 				let own = tabs
 					.and_then(|tabs| tabs.get(tab))
@@ -1795,6 +1798,75 @@ mod tests {
 				assert_eq!(tabs.shown().url, "http://localhost:4188/models/trellis-3");
 				assert_eq!(tabs.shown().profile, profile);
 			}
+		}
+	}
+
+	#[test]
+	fn cancelling_a_live_reorder_restores_the_strip_and_releases_the_page_keys() {
+		use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
+
+		for escape in [true, false] {
+			let (mut app, from, _) = split_browsers();
+			app.session.open_web_tab(from, "https://other.example/", 0);
+			app.render();
+			app.ui.update(1800.0);
+			let src = web(&app, from).unwrap();
+			let head = part(&app.ui, src.root(), ".kit-web-tab").unwrap();
+			let (x, y) = app.ui.rect(head).raw().center().into();
+			let pointer = Pointer::MOUSE;
+			let mods = Modifiers::default();
+			let button = PointerButton::Primary;
+			app.ui
+				.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+			app.drain_deferred();
+			let page = src.page(&app.ui).unwrap();
+			let add = part(&app.ui, src.root(), ".kit-web-new").unwrap();
+			let x = app.ui.rect(add).raw().center().x;
+			app.ui
+				.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+			app.drain_deferred();
+			sync(&mut app);
+			assert!(app.ui.web_slot(page).unwrap().escapes);
+			assert_eq!(
+				app.session
+					.pane(from)
+					.unwrap()
+					.tabs()
+					.unwrap()
+					.shown_index(),
+				1
+			);
+			let cancel = if escape {
+				InputEvent::KeyDown {
+					key: Key::Escape,
+					mods,
+					repeat: false,
+					physical: Default::default(),
+				}
+			} else {
+				InputEvent::PointerDown {
+					x,
+					y: y + 120.0,
+					button: PointerButton::Secondary,
+					clicks: 1,
+					pointer,
+					mods,
+				}
+			};
+			app.ui.handle_input(cancel);
+			app.drain_deferred();
+			sync(&mut app);
+			assert!(!app.ui.web_slot(page).unwrap().escapes);
+			assert_eq!(
+				app.session
+					.pane(from)
+					.unwrap()
+					.tabs()
+					.unwrap()
+					.shown_index(),
+				0
+			);
+			assert_eq!(src.page(&app.ui), Some(page));
 		}
 	}
 
