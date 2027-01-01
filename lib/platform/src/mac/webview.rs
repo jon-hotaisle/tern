@@ -350,10 +350,11 @@ define_class!(
 		#[unsafe(method(prepareForDragOperation:))]
 		fn prepare_for_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
 			if self.ivars().document_drag.get() {
-				return self.ivars().view().is_some_and(|view| view.accepts_drop());
+				self.ivars().view().is_some_and(|view| view.accepts_drop())
+			} else {
+				// SAFETY: forwarding the same selector to WKWebView.
+				unsafe { msg_send![super(self), prepareForDragOperation: info] }
 			}
-			// SAFETY: forwarding the same selector to WKWebView.
-			unsafe { msg_send![super(self), prepareForDragOperation: info] }
 		}
 
 		// WebKit's hover reply describes an earlier pointer position. Enable
@@ -389,13 +390,14 @@ define_class!(
 		#[unsafe(method(performDragOperation:))]
 		fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
 			if self.ivars().document_drag.get() {
-				return self.ivars().view().is_some_and(|view| view.perform_drop(info));
+				self.ivars().view().is_some_and(|view| view.perform_drop(info))
+			} else {
+				if let Some(view) = self.ivars().view() {
+					view.drag_left();
+				}
+				// SAFETY: forwarding the same selector to WKWebView.
+				unsafe { msg_send![super(self), performDragOperation: info] }
 			}
-			if let Some(view) = self.ivars().view() {
-				view.drag_left();
-			}
-			// SAFETY: forwarding the same selector to WKWebView.
-			unsafe { msg_send![super(self), performDragOperation: info] }
 		}
 
 		#[unsafe(method(concludeDragOperation:))]
