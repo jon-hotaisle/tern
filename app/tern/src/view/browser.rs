@@ -1865,6 +1865,32 @@ mod tests {
 		app.render();
 		assert!(super::super::find::has_focus(&app), "⌘F focuses the find field");
 		assert!(!focused(&mut app), "the page gives up the keys to the find field");
+		let font = app.session.settings.font_size;
+		Command::FontUp.run(&mut app);
+		assert_eq!(app.session.settings.font_size, font + 1);
+		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.0);
+	}
+
+	#[test]
+	fn a_pending_palette_zoom_does_not_follow_a_switch_of_page_or_pane() {
+		use super::super::palette;
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let first = app.session.new_browser("https://one.example/", Where::Tab);
+		app.render();
+		let font = app.session.settings.font_size;
+		palette::open(&mut app);
+		let target = app.palette.size_target;
+		assert!(matches!(target, super::super::zoom::SizeTarget::Page { .. }));
+		assert!(app.session.open_web_tab(first, "https://two.example/", 0));
+		Command::FontUp.run_with_target(&mut app, Some(target));
+		assert_eq!(app.session.pane(first).unwrap().page().unwrap().zoom, 1.0);
+		let other = app
+			.session
+			.new_browser("https://three.example/", Where::Beside);
+		Command::FontUp.run_with_target(&mut app, Some(target));
+		assert_eq!(app.session.pane(other).unwrap().page().unwrap().zoom, 1.0);
+		assert_eq!(app.session.settings.font_size, font);
 	}
 
 	/// ⌘W over a browser block asks first; the page gives the keys to the

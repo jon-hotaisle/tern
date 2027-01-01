@@ -109,7 +109,10 @@ pub(super) enum SizeTarget {
 	#[default]
 	Interface,
 	Editor,
-	Page,
+	Page {
+		pane: u64,
+		tab:  u64,
+	},
 }
 
 pub(super) fn size_target(app: &Tern) -> SizeTarget {
@@ -119,6 +122,7 @@ pub(super) fn size_target(app: &Tern) -> SizeTarget {
 	if editor_active(app) {
 		SizeTarget::Editor
 	} else if super::browser::focused(app)
+		&& !super::find::has_focus(app)
 		&& !super::stage::surface_holds_keys(app)
 		&& !super::browser::content_overlay(app)
 		&& !super::files::has_focus(app)
@@ -132,8 +136,10 @@ pub(super) fn size_target(app: &Tern) -> SizeTarget {
 			.and_then(|id| super::browser::web(app, id))
 			.and_then(|web| web.view(&app.ui))
 			.is_some_and(|view| view.overview())
+		&& let Some(pane) = app.session.focused()
+		&& let Some(tabs) = pane.tabs()
 	{
-		SizeTarget::Page
+		SizeTarget::Page { pane: pane.id, tab: tabs.shown_key() }
 	} else {
 		SizeTarget::Interface
 	}
@@ -158,9 +164,17 @@ fn editor_active(app: &Tern) -> bool {
 /// A browser stays selected behind Settings and file previews. The size
 /// commands belong to the surface with the keys, not the page underneath.
 pub(super) fn page_target(app: &Tern) -> Option<(u64, f32)> {
-	let pane = app.session.focused()?;
-	let page = pane.page()?;
-	(size_target(app) == SizeTarget::Page).then_some((pane.id, page.zoom))
+	page_zoom(app, size_target(app))
+}
+
+/// A palette command belongs to the page it described when opened.
+fn page_zoom(app: &Tern, target: SizeTarget) -> Option<(u64, f32)> {
+	let SizeTarget::Page { pane, tab } = target else {
+		return None;
+	};
+	let active = app.session.focused()?;
+	let tabs = active.tabs()?;
+	(active.id == pane && tabs.shown_key() == tab).then_some((pane, tabs.shown().zoom))
 }
 
 /// Size shown by the phone's text stepper for the active view.
@@ -177,12 +191,10 @@ pub fn font_size(app: &Tern) -> u16 {
 /// Reset affects only the same target.
 pub(super) fn step_font(app: &mut Tern, by: Option<i16>, target: Option<SizeTarget>) {
 	let target = target.unwrap_or_else(|| size_target(app));
-	if target == SizeTarget::Page {
-		if let Some(pane) = app.session.focused()
-			&& let Some(page) = pane.page()
-		{
-			let next = by.map_or(1.0, |step| page_sized(page.zoom + f32::from(step) / 10.0));
-			app.session.set_page_zoom(pane.id, next);
+	if matches!(target, SizeTarget::Page { .. }) {
+		if let Some((id, zoom)) = page_zoom(app, target) {
+			let next = by.map_or(1.0, |step| page_sized(zoom + f32::from(step) / 10.0));
+			app.session.set_page_zoom(id, next);
 			// Typing in the palette makes a mouse-clicked opener keyboard
 			// focused on restore. Keep repeated size keys with the page.
 			if super::tabbar::chrome_has_keys(app) {

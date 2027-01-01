@@ -411,7 +411,7 @@ fn move_page(app: &mut Tern) {
 /// The focused browser steps its page zoom; other panes step the font size.
 fn text_size(app: &mut Tern, group: NodeId, root: NodeId) {
 	let target = action_target(app);
-	let (title, label, icon) = if target.2 == super::zoom::SizeTarget::Page {
+	let (title, label, icon) = if matches!(target.2, super::zoom::SizeTarget::Page { .. }) {
 		(tr!("widgets.screen.zoom"), tr!("widgets.screen.zoom"), Icon::ZoomIn)
 	} else {
 		(tr!("phone.actions.text_size"), tr!("phone.actions.text_size_2"), Icon::Type)
@@ -445,7 +445,7 @@ fn step_value(app: &Tern) -> (f32, bool, bool) {
 }
 
 fn step_label(value: f32, target: ActionTarget) -> String {
-	if target.2 == super::zoom::SizeTarget::Page {
+	if matches!(target.2, super::zoom::SizeTarget::Page { .. }) {
 		format!("{:.0}%", value * 100.0)
 	} else {
 		value.to_string()
