@@ -1222,6 +1222,25 @@ impl Session {
 		self.touch();
 	}
 
+	/// A provisional choice must wait for the content probe. Order choices
+	/// by the user's clicks, not by the order the hosts return their reads.
+	pub(crate) fn defer_file_mode(&mut self, id: u64) {
+		if let Some(block) = self.pane(id).and_then(Pane::file)
+			&& let Some(key) = view_key(&block.file.path)
+		{
+			self.pending_file_modes.insert(key.into_owned(), id);
+		}
+	}
+
+	pub(crate) fn settle_file_mode(&mut self, id: u64, path: &Path, kind: Kind, mode: Mode) {
+		if let Some(key) = view_key(path)
+			&& self.pending_file_modes.get(key.as_ref()) == Some(&id)
+			&& self.settings.files.matches_kind(path, kind)
+		{
+			self.remember_file_mode(path, mode);
+		}
+	}
+
 	/// Only a user choice writes a default. Reveals, line links, automatic
 	/// kind changes and restoration all set modes without going through here.
 	pub(crate) fn remember_block_mode(&mut self, id: u64) {
@@ -1231,13 +1250,20 @@ impl Session {
 				.settings
 				.files
 				.matches_kind(&block.file.path, block.kind)
-			&& let Some((key, mode)) = self
+			&& let Some(key) = view_key(&block.file.path)
+		{
+			let change = self
 				.settings
 				.files
-				.mode_change(&block.file.path, block.mode)
-		{
-			self.settings.files.view_modes.insert(key, mode);
-			self.save_settings();
+				.mode_change(&block.file.path, block.mode);
+			if !self.pending_file_modes.is_empty() {
+				let key = key.into_owned();
+				self.pending_file_modes.remove(&key);
+			}
+			if let Some((key, mode)) = change {
+				self.settings.files.view_modes.insert(key, mode);
+				self.save_settings();
+			}
 		}
 	}
 
@@ -1248,6 +1274,11 @@ impl Session {
 	}
 
 	pub(crate) fn remember_file_mode(&mut self, path: &Path, mode: Mode) {
+		if !self.pending_file_modes.is_empty()
+			&& let Some(key) = view_key(path)
+		{
+			self.pending_file_modes.remove(key.as_ref());
+		}
 		if let Some((key, value)) = self.settings.files.mode_change(path, mode) {
 			self.settings.files.view_modes.insert(key, value);
 			self.save_settings();

@@ -243,22 +243,25 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 	let opened = app.session.open_file(&open)?;
 	if !open.file.is_note() && (opened.fresh || app.files.routes.contains_key(&opened.id)) {
 		let epoch = app.session.pane(opened.id)?.file()?.epoch;
-		let reading = app
+		let pending = app
 			.files
 			.routes
 			.get(&opened.id)
-			.is_some_and(|r| r.epoch == epoch && r.reading);
+			.filter(|r| r.epoch == epoch);
+		let choice = pending.and_then(|r| r.choice);
 		let mode = app.session.settings.files.file_mode(&open.file.path);
 		let route = Route {
 			epoch,
 			mode,
-			choice: None,
-			page: page && !matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex)),
+			choice,
+			page: choice.is_none()
+				&& page
+				&& !matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex)),
 			how: open.how,
 			at_line: open.line.is_some(),
 			origin,
-			reading,
-			doc: None,
+			reading: pending.is_some_and(|r| r.reading),
+			doc: pending.and_then(|r| r.doc),
 		};
 		// A hover or another block may already hold the file. Reuse its
 		// bounded prefix rather than starting a second network request.
@@ -515,6 +518,7 @@ impl Route {
 /// the promised block id even if the request completes on a later frame.
 pub(super) fn inspect_routes(app: &mut Tern) {
 	if app.files.routes.is_empty() {
+		app.session.pending_file_modes.clear();
 		return;
 	}
 	let files = &mut app.files;
@@ -524,6 +528,9 @@ pub(super) fn inspect_routes(app: &mut Tern) {
 			.and_then(Pane::file)
 			.is_some_and(|b| b.epoch == r.epoch && !b.dirty)
 	});
+	app.session
+		.pending_file_modes
+		.retain(|_, id| files.routes.get(id).is_some_and(|r| r.choice.is_some()));
 	let requests: Vec<_> = files
 		.routes
 		.iter()
@@ -665,16 +672,10 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 	} else {
 		match kind {
 			TargetKind::File => {
-				// A slow probe must not undo a later choice in another tab.
-				if let (Some(choice), Some(head)) = (route.choice, head)
-					&& app.session.settings.files.file_mode(&path) == route.mode
-					&& app
-						.session
-						.settings
-						.files
-						.matches_kind(&path, stencil_editor::sniff(&path, head))
-				{
-					app.session.remember_file_mode(&path, choice);
+				if let Some(choice) = route.choice {
+					let kind = head
+						.map_or_else(|| Kind::guess(&path), |bytes| stencil_editor::sniff(&path, bytes));
+					app.session.settle_file_mode(id, &path, kind, choice);
 				}
 				return;
 			},

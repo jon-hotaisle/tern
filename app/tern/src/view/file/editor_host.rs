@@ -379,6 +379,7 @@ pub(in crate::view) fn mode(app: &mut Tern, id: u64, mode: Mode) {
 	{
 		if let Some(route) = app.files.routes.get_mut(&id) {
 			route.choose(mode);
+			app.session.defer_file_mode(id);
 		} else {
 			app.session.remember_block_mode(id);
 		}

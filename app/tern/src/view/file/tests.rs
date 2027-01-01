@@ -620,6 +620,34 @@ fn a_png_named_markdown_does_not_choose_hex_for_markdown_files() {
 }
 
 #[test]
+fn concurrent_header_reads_remember_the_last_choice_even_if_the_first_file_is_reopened() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let a = file_in(dir.path(), "first.yaml", "a: 1\n");
+	let b = file_in(dir.path(), "second.yml", "b: 2\n");
+	let first = open_row(&mut app, &a, Where::Tab);
+	editor_host::mode(&mut app, first, Mode::Outline);
+	let second = open_row(&mut app, &b, Where::Tab);
+	editor_host::mode(&mut app, second, Mode::Hex);
+	assert_eq!(open_row(&mut app, &a, Where::Default), first);
+	loaded_in(&mut app, first);
+	loaded_in(&mut app, second);
+	assert_eq!(app.session.pane(first).unwrap().file().unwrap().mode, Mode::Outline);
+	assert_eq!(app.session.settings.files.file_mode(&a.path), Some(Mode::Hex));
+}
+
+#[test]
+fn a_new_file_can_choose_a_default_before_its_first_save() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = FileRef::local(dir.path().canonicalize().unwrap().join("new.md"));
+	let id = open_row(&mut app, &file, Where::Tab);
+	editor_host::mode(&mut app, id, Mode::Source);
+	until_text(&mut app, id, "");
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Source));
+}
+
+#[test]
 fn a_table_header_cannot_replace_source_chosen_during_open() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());
@@ -627,6 +655,7 @@ fn a_table_header_cannot_replace_source_chosen_during_open() {
 	app.session.remember_file_mode(&file.path, Mode::Table);
 	let id = open_row(&mut app, &file, Where::Tab);
 	editor_host::mode(&mut app, id, Mode::Source);
+	assert_eq!(open_row(&mut app, &file, Where::Default), id);
 	until_text(&mut app, id, "{\"n\":1}\n");
 	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Source);
 }
