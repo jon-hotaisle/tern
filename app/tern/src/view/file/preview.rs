@@ -151,7 +151,15 @@ pub(in crate::view) fn preview_file(
 			// The worker uses the real kind for text metadata and Hex for a
 			// byte-only model, leaving those bytes untouched.
 			let reader = preview_kind(kind, &file.path, &head, mode);
-			let view = if reader == Kind::Hex { Kind::Hex } else { kind };
+			// For an oversized model offer source only; the renderer cannot
+			// consume a truncated mesh. Otherwise read the complete model
+			// before exposing the switch, including in source mode.
+			let view =
+				if reader == Kind::Hex || (kind == Kind::Model && size > stencil_code::limits::FULL) {
+					reader
+				} else {
+					kind
+				};
 			let decode = if reader == Kind::Model {
 				Kind::Hex
 			} else {
@@ -191,7 +199,7 @@ pub(in crate::view) fn preview_file(
 			} else {
 				let end = size.min(if kind == Kind::Hex {
 					HEX_BYTES
-				} else if kind.is_text() {
+				} else if kind.is_text() && view != Kind::Model {
 					TEXT_BYTES
 				} else {
 					size

@@ -170,6 +170,7 @@ pub(crate) fn target_for_head(
 	ty: Option<FileType>,
 	head: Option<&[u8]>,
 	has_line: bool,
+	mode: Option<stencil_code::Mode>,
 	settings: &crate::settings::Settings,
 ) -> TargetKind {
 	use stencil_code::Mode;
@@ -189,7 +190,7 @@ pub(crate) fn target_for_head(
 		}
 		// Table uses a different block. Only an existing text table can
 		// opt in or out; binary headers and source links take precedence.
-		return match settings.files.file_mode(path) {
+		return match mode {
 			Some(Mode::Text | Mode::Source | Mode::Outline | Mode::Hex) => TargetKind::File,
 			Some(Mode::Table) if matches!(primary, FileType::Jsonl | FileType::Json) => {
 				TargetKind::Sqlite
@@ -245,7 +246,7 @@ pub fn classify_target(
 		_ => return TargetKind::File,
 	};
 	let ty = FileType::detect(path, None, head.unwrap_or_default());
-	target_for_head(path, ty, head, has_line, settings)
+	target_for_head(path, ty, head, has_line, settings.files.file_mode(path), settings)
 }
 
 /// The path `rest` below a root, `None` for the root itself.

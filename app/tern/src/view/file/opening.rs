@@ -248,13 +248,11 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 			.routes
 			.get(&opened.id)
 			.is_some_and(|r| r.epoch == epoch && r.reading);
+		let mode = app.session.settings.files.file_mode(&open.file.path);
 		let route = Route {
 			epoch,
-			page: page
-				&& !matches!(
-					app.session.settings.files.file_mode(&open.file.path),
-					Some(Mode::Text | Mode::Hex)
-				),
+			mode,
+			page: page && !matches!(mode, Some(Mode::Text | Mode::Hex)),
 			how: open.how,
 			at_line: open.line.is_some(),
 			origin,
@@ -403,6 +401,7 @@ pub(super) fn show_page(app: &mut Tern, id: u64) {
 	if !dirty && !app.files.unsaved(doc) {
 		let route = Route {
 			epoch,
+			mode: Some(Mode::Rendered),
 			page: true,
 			how: Where::Default,
 			at_line: false,
@@ -487,6 +486,8 @@ pub(in crate::view) fn show_source(app: &mut Tern, id: u64) {
 #[derive(Clone, Copy)]
 pub(super) struct Route {
 	epoch:          u64,
+	/// Which viewer was requested before the header read started.
+	mode:           Option<Mode>,
 	page:           bool,
 	how:            Where,
 	at_line:        bool,
@@ -617,7 +618,8 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 		sqlite::{SqliteBlock, Start, Startup, Target},
 	};
 	let ty = T::detect(&file.path, None, head.unwrap_or_default());
-	let kind = target_for_head(&file.path, ty, head, route.at_line, &app.session.settings);
+	let kind =
+		target_for_head(&file.path, ty, head, route.at_line, route.mode, &app.session.settings);
 	let page = route.page && head.is_some() && matches!(ty, Some(T::Html | T::Xhtml));
 	let url = page.then(|| paths::page_url(&file)).flatten();
 	let dir = file.dir();
