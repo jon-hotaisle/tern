@@ -920,8 +920,8 @@ enum Face {
 struct Drag {
 	/// The tab's key.
 	key:    u64,
-	/// Restore the position if the live reorder is canceled.
-	origin: usize,
+	/// Position before this gesture's first local move, if still current.
+	origin: Option<usize>,
 	/// The press.
 	arm:    Arm,
 	/// The pointer's distance from the tab's left edge as pressed (window
@@ -1540,6 +1540,16 @@ impl BrowserView {
 			.is_some_and(|drag| self.tabs.get(drag.key).is_none())
 		{
 			self.clear_tab_drag(ui);
+		} else if let Some(drag) = &mut self.drag
+			&& drag.origin.is_some()
+			&& old
+				.iter()
+				.map(|(key, _)| key)
+				.ne(self.tabs.iter().map(|(key, _)| key))
+		{
+			// Another edit supersedes our undo point. A live reorder
+			// records its own position after applying the move.
+			drag.origin = None;
 		}
 		let tabs = &self.tabs;
 		for gone in self.views.extract_if(.., |t| tabs.get(t.key).is_none()) {
@@ -2476,10 +2486,7 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 					DRAG_PX
 				};
 				let arm = Arm::new(Vec2::new(x, y), threshold, axis);
-				let Some(origin) = view.tabs.index(key) else {
-					return;
-				};
-				view.drag = Some(Drag { key, origin, arm, grab, mark: None });
+				view.drag = Some(Drag { key, origin: None, arm, grab, mark: None });
 				ui.toggle_class(view.strip, "transferring", view.transfers == TabTransfers::Both);
 				if !pan {
 					ui.set_pointer_capture(view.strip);
@@ -2573,7 +2580,15 @@ fn drag_tab(doc: &mut Document, root: NodeId, ev: &Event) {
 			.into_iter()
 			.map(|node| (node, local(doc.rect(node).raw())))
 			.collect();
-		edit_tabs(doc, root, TabEdit::Move(key, to));
+		let edit = TabEdit::Move(key, to);
+		with_view(doc, root, |ui, view| {
+			let origin = view.drag.and_then(|drag| drag.origin).unwrap_or(at);
+			view.edit(ui, edit);
+			if let Some(drag) = &mut view.drag {
+				drag.origin = Some(origin);
+			}
+		});
+		doc.emit(root, BrowserAction::EditTabs(edit));
 		doc.after_layout(strip, move |doc| {
 			let slide = motion::timing(SLIDE_MS, motion::OUT, Fill::Backwards);
 			for (node, from) in before {
@@ -2630,7 +2645,7 @@ fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 			ui.after_layout(view.strip, move |doc| reveal_tab(doc, root));
 		}
 		if ev.is_none() {
-			let origin = drag.origin.min(view.tabs.len() - 1);
+			let origin = drag.origin?;
 			if view.tabs.index(drag.key)? == origin {
 				return None;
 			}

@@ -1991,7 +1991,7 @@ mod tests {
 	fn cancelling_a_live_reorder_restores_the_strip_and_releases_the_page_keys() {
 		use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 
-		for escape in [true, false] {
+		for (escape, changed_elsewhere) in [(true, false), (false, false), (true, true)] {
 			let (mut app, from, _) = split_browsers();
 			app.session.open_web_tab(from, "https://other.example/", 0);
 			app.render();
@@ -2022,6 +2022,10 @@ mod tests {
 					.shown_index(),
 				1
 			);
+			if changed_elsewhere {
+				app.session.edit_tabs(from, TabEdit::New);
+				app.render();
+			}
 			let cancel = if escape {
 				InputEvent::KeyDown {
 					key: Key::Escape,
@@ -2043,16 +2047,13 @@ mod tests {
 			app.drain_deferred();
 			sync(&mut app);
 			assert!(!app.ui.web_slot(page).unwrap().escapes);
-			assert_eq!(
-				app.session
-					.pane(from)
-					.unwrap()
-					.tabs()
-					.unwrap()
-					.shown_index(),
-				0
-			);
-			assert_eq!(src.page(&app.ui), Some(page));
+			let tabs = app.session.pane(from).unwrap().tabs().unwrap();
+			if changed_elsewhere {
+				assert_eq!(tabs.iter().next().unwrap().1.url, "https://other.example/");
+			} else {
+				assert_eq!(tabs.shown_index(), 0);
+				assert_eq!(src.page(&app.ui), Some(page));
+			}
 		}
 	}
 
