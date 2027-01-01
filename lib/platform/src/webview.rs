@@ -724,13 +724,29 @@ impl Default for WebViewLook {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub const LINK_PREVIEW: &str = r"(() => {
 if (window !== window.top || !document.adoptedStyleSheets) return;
-let sheet, style, active, changes;
+let sheet, style, active, changes, bounds;
 function hide() {
 	if (!active) return;
 	active = null;
 	changes.disconnect();
 	changes = null;
+	if (bounds) {
+		removeEventListener('scroll', align);
+		removeEventListener('resize', align);
+		bounds = null;
+	}
 	document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+}
+// A transformed root (or body) contains fixed descendants. Anchor the
+// strip to the viewport rather than the bottom of a long document.
+function containsFixed(element) {
+	const s = getComputedStyle(element);
+	return s.transform !== 'none' || s.perspective !== 'none' ||
+		s.willChange.includes('transform') || /\b(layout|paint|strict|content)\b/.test(s.contain);
+}
+function align() {
+	const bottom = bounds ? bounds.getBoundingClientRect().bottom - innerHeight : 0;
+	style.setProperty('bottom', bottom + 'px', 'important');
 }
 function place(event) {
 	const near = event.clientY > innerHeight - 36;
@@ -796,6 +812,13 @@ function hover(event) {
 		}
 		style = sheet.cssRules[0].style;
 	}
+	bounds = selector.startsWith(':root > body') && containsFixed(document.body) ? document.body :
+		containsFixed(document.documentElement) ? document.documentElement : null;
+	if (bounds) {
+		addEventListener('scroll', align);
+		addEventListener('resize', align);
+	}
+	align();
 	style.setProperty('content', destination(href, base) ?? 'none', 'important');
 	place(event);
 	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
@@ -811,6 +834,9 @@ function hover(event) {
 	});
 	changes.observe(link, {attributes:true});
 	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href']});
+	for (let root = link.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
+		changes.observe(root, {subtree:true, childList:true});
+	}
 }
 addEventListener('pointerover', hover, true);
 addEventListener('pointermove', event => {
