@@ -653,6 +653,9 @@ impl Inner {
 		host.request(open, Some(opened));
 		inner.tell("dialogs", json!({ "policy": "dismiss" }));
 		inner.tell("focus", json!({ "value": false }));
+		if crate::webview_policy().link_preview {
+			inner.tell("scripts", super::scripts(std::iter::empty()));
+		}
 		inner
 	}
 

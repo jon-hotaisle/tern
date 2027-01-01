@@ -64,6 +64,8 @@ pub struct WebViewPolicy {
 	/// [`Host::inspect_webview`](crate::Host::inspect_webview) on macOS and
 	/// iOS, developer extras on Linux.
 	pub inspectable:      bool,
+	/// Show a desktop page's link destination while the pointer is over it.
+	pub link_preview:     bool,
 }
 
 impl WebViewPolicy {
@@ -73,6 +75,7 @@ impl WebViewPolicy {
 		user_agent:       UserAgent::Engine,
 		page_takes_focus: true,
 		inspectable:      !cfg!(stencil_shipping),
+		link_preview:     false,
 	};
 }
 
@@ -713,6 +716,73 @@ impl Default for WebViewLook {
 		}
 	}
 }
+
+/// The page draws the strip itself: a native view sits above the app's
+/// drawing, and covering it with an app overlay would freeze the page.
+/// Keep the address inside the view and out of the page's text and search.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+pub const LINK_PREVIEW: &str = r"(() => {
+if (window !== window.top) return;
+let strip, label, changes;
+function hide() {
+	if (!strip) return;
+	changes.disconnect();
+	strip.remove();
+	removeEventListener('pointermove', place, true);
+	removeEventListener('pointerout', hide, true);
+	removeEventListener('pointerdown', hide, true);
+}
+function place(event) {
+	const near = event.clientY > innerHeight - 36;
+	const right = near && event.clientX < innerWidth / 2;
+	const width = near ? '48vw' : '70vw';
+	if (strip.style.maxWidth !== width) strip.style.setProperty('max-width', width, 'important');
+	const side = right ? 'right' : 'left';
+	if (strip.style[side] !== '0px') {
+		strip.style.setProperty(right ? 'left' : 'right', 'auto', 'important');
+		strip.style.setProperty(side, '0px', 'important');
+		label.style.borderRadius = right ? '5px 0 0' : '0 5px 0 0';
+	}
+}
+function show(event) {
+	if (!event.isTrusted || event.pointerType === 'touch' || event.buttons) return;
+	const link = event.composedPath().find(node => node instanceof HTMLAnchorElement ||
+		node instanceof HTMLAreaElement || node instanceof SVGAElement);
+	if (!link) return;
+	const href = link.getAttribute('href') ?? link.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+	if (href === null) return;
+	let url;
+	try { url = new URL(href, link.baseURI); } catch { return; }
+	if (['javascript:', 'data:', 'blob:'].includes(url.protocol)) return;
+	url.username = url.password = '';
+	if (!strip) {
+		strip = document.createElement('div');
+		strip.inert = true;
+		strip.setAttribute('aria-hidden', 'true');
+		strip.style.cssText = `all:initial!important;position:fixed!important;bottom:0!important;
+			max-width:70vw!important;pointer-events:none!important;z-index:2147483647!important`;
+		label = document.createElement('div');
+		label.style.cssText = `color-scheme:light dark;background:ButtonFace;color:ButtonText;
+			font:12px/1.4 system-ui;padding:2px 6px;white-space:nowrap;overflow:hidden;
+			text-overflow:ellipsis;direction:ltr;user-select:none;pointer-events:none;
+			outline:1px solid color-mix(in srgb,ButtonText 16%,transparent)`;
+		strip.attachShadow({mode:'closed'}).append(label);
+		changes = new MutationObserver(hide);
+	}
+	changes.observe(link, {attributeFilter:['href']});
+	label.textContent = url.href;
+	place(event);
+	document.documentElement.append(strip);
+	addEventListener('pointermove', place, true);
+	addEventListener('pointerout', hide, true);
+	addEventListener('pointerdown', hide, true);
+}
+addEventListener('pointerover', show, true);
+addEventListener('pointercancel', hide, true);
+addEventListener('blur', hide);
+addEventListener('pagehide', hide);
+document.addEventListener('visibilitychange', hide);
+})();";
 
 /// The message handler the macOS [`SCROLL_SCRIPT`] posts to, in the app's
 /// script world ([`SCRIPT_WORLD`]), out of the page's reach; on Windows,

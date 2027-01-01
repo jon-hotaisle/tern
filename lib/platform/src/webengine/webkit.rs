@@ -451,6 +451,8 @@ const HIT_EDITABLE: c_uint = 1 << 5;
 const HIT_SELECTION: c_uint = 1 << 7;
 /// `WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES`.
 const ALL_FRAMES: c_uint = 0;
+/// `WEBKIT_USER_CONTENT_INJECT_TOP_FRAME`.
+const TOP_FRAME: c_uint = 1;
 /// `WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START`.
 const AT_START: c_uint = 0;
 
@@ -673,7 +675,11 @@ impl View {
 				glib.connect(list, c"changed", history, data, None);
 			}
 		}
-		Self { api, glib, raw, list, hooks }
+		let view = Self { api, glib, raw, list, hooks };
+		if crate::webview_policy().link_preview {
+			view.start_script(crate::webview::LINK_PREVIEW, TOP_FRAME);
+		}
+		view
 	}
 
 	/// The `WebKitWebView`.
@@ -761,37 +767,48 @@ impl View {
 	/// on [`Self::content_manager`], as each engine registers handlers its
 	/// own way.
 	pub fn watch_media(&self) {
+		let source = MEDIA_WATCH.replace("__WAIT__", &MEDIA_WAIT_MS.to_string());
+		let Some(manager) = self.start_script(&source, ALL_FRAMES) else {
+			return;
+		};
+		// SAFETY: the handler matches `script-message-received` and `hooks`
+		// lives until `Drop` disconnects it.
+		unsafe {
+			let media: glib::Callback = std::mem::transmute(on_media as unsafe extern "C" fn(_, _, _));
+			self
+				.glib
+				.connect(manager, MEDIA_MESSAGE, media, self.hooks.cast(), None);
+		}
+	}
+
+	/// Installs a document-start script in the app's isolated world.
+	fn start_script(&self, source: &str, frames: c_uint) -> Option<*mut c_void> {
 		let manager = self.content_manager();
 		if manager.is_null() {
-			return;
+			return None;
 		}
-		let source = glib::c_string(&MEDIA_WATCH.replace("__WAIT__", &MEDIA_WAIT_MS.to_string()));
+		let source = glib::c_string(source);
 		let world = glib::c_string(SCRIPT_WORLD);
 		let none = std::ptr::null();
 		// SAFETY: a live manager (the view's, alive as long as it), a
 		// NUL-terminated source and world name, no allow or block lists; the
-		// manager keeps the script itself, so ours is released; the handler
-		// matches `script-message-received` and `hooks` lives until `Drop`
-		// disconnects it.
+		// manager keeps the script itself, so ours is released.
 		unsafe {
 			let script = (self.api.webkit_user_script_new_for_world)(
 				source.as_ptr(),
-				ALL_FRAMES,
+				frames,
 				AT_START,
 				world.as_ptr(),
 				none,
 				none,
 			);
 			if script.is_null() {
-				return;
+				return None;
 			}
 			(self.api.webkit_user_content_manager_add_script)(manager, script);
 			(self.api.webkit_user_script_unref)(script);
-			let media: glib::Callback = std::mem::transmute(on_media as unsafe extern "C" fn(_, _, _));
-			self
-				.glib
-				.connect(manager, MEDIA_MESSAGE, media, self.hooks.cast(), None);
 		}
+		Some(manager)
 	}
 
 	/// Calls `then` with the plain text the page's next copy or cut (within

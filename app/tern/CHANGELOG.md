@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Browser blocks
+
+- Hover over a link in a desktop browser block to see its destination at the bottom of the page
+
 ## 1.1.0
 
 ### Added
