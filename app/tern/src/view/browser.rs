@@ -1746,22 +1746,53 @@ mod tests {
 			.handle_input(InputEvent::PointerUp { x, y: y + 5.0, button, pointer, mods });
 		app.drain_deferred();
 		assert_eq!(app.session.pane(id).unwrap().tabs().unwrap().shown_index(), 0);
+	}
 
-		let plus = part(&app.ui, root, ".kit-web-new").unwrap();
-		stencil_kit::browser::mark_drop(&mut app.ui, None, Some(plus));
-		assert!(app.ui.rect(plus).raw().right() <= app.ui.rect(strip).raw().right());
-		let last = app
+	#[test]
+	fn a_grip_moving_from_the_page_to_a_visible_gap_does_not_scroll_the_strip_back() {
+		use stencil_ui::{DragOps, InputEvent, Modifiers};
+
+		use super::super::panedrag::{self, Dragged};
+
+		let (mut app, from, to) = split_browsers();
+		for _ in 1..16 {
+			app.session.edit_tabs(to, TabEdit::New);
+		}
+		app.render();
+		app.ui.update(2000.0);
+		app.ui.begin_layout_batch();
+		app.ui.finish_layout(|_| {});
+		let dst = web(&app, to).unwrap();
+		let strip = part(&app.ui, dst.root(), ".kit-web-tabs").unwrap();
+		let plus = part(&app.ui, dst.root(), ".kit-web-new").unwrap();
+		let last = part(&app.ui, dst.root(), ".kit-web-tab.on").unwrap();
+		app.ui.set_scroll(strip, 0.0, 0.0);
+		panedrag::begin(&mut app, Dragged::Pane(from));
+		let data =
+			DragData { text: Some(format!("{}{from}", panedrag::PAYLOAD)), ..Default::default() };
+		let (x, y) = app
 			.ui
-			.children(strip)
-			.iter()
-			.copied()
-			.filter(|&n| n != plus)
-			.next_back()
-			.unwrap();
+			.rect(dst.page(&app.ui).unwrap())
+			.raw()
+			.center()
+			.into();
+		let allowed = DragOps::MOVE;
+		let mods = Modifiers::default();
+		app.ui
+			.handle_input(InputEvent::DragEnter { x, y, kinds: data.kinds(), allowed, mods });
+		app.drain_deferred();
+		assert!(app.ui.rect(plus).raw().right() <= app.ui.rect(strip).raw().right());
 		let end = app.ui.node(strip).scroll.x;
-		stencil_kit::browser::mark_drop(&mut app.ui, Some(plus), Some(last));
+		assert!(end > 0.0);
+		let r = app.ui.rect(last).raw();
+		let (x, y) = (r.x + r.w / 4.0, r.center().y);
+		app.ui
+			.handle_input(InputEvent::DragOver { x, y, allowed, mods });
+		app.drain_deferred();
+		assert!(app.ui.has_class(last, "drop-before"));
 		assert_eq!(app.ui.node(strip).scroll.x, end);
-		stencil_kit::browser::mark_drop(&mut app.ui, Some(last), None);
+		app.ui.handle_input(InputEvent::DragLeave);
+		app.drain_deferred();
 		assert_eq!(app.ui.node(strip).scroll.x, 0.0);
 	}
 

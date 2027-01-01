@@ -300,6 +300,15 @@ pub fn attach_pane(ui: &mut Document, root: NodeId, pane: u64) {
 		});
 	}
 	ui.on_event(root, EventKind::DragLeave, move |doc, _| {
+		// Entering another child (e.g. page to tab) is not leaving the
+		// pane. Keep the gap and its temporary scroll position intact.
+		if doc
+			.input()
+			.drop_target()
+			.is_some_and(|target| doc.inclusive_ancestors(target).any(|id| id == root))
+		{
+			return;
+		}
 		// A carried drag can send its last over and leave together. Clear
 		// the cached answer after that over has written it.
 		super::defer(doc, move |app| {
