@@ -246,7 +246,7 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 	let kind = file::shown_kind(&app.session.settings, Kind::guess(&target.path));
 	let rendered = app.session.settings.files.markdown_rendered;
 	let mode =
-		crate::session::file::preview_mode(kind, &target.path, &app.session.settings.files, None);
+		crate::session::file::opening_mode(kind, &target.path, &app.session.settings.files, None);
 	let headless = app.session.ephemeral();
 
 	let seq = {
@@ -375,7 +375,7 @@ pub fn tick(app: &mut Tern, pane_id: u64, window: bool) -> bool {
 				.registered::<crate::view::explorer::ExplorerView>(pane_id)
 				.and_then(|v| v.preview.view)
 			{
-				handle.with_view(ui, |ui, fv| fv.show_bytes(ui, &bytes));
+				handle.with_view(ui, |ui, fv| file::preview_bytes(ui, fv, &bytes));
 			}
 		},
 		None => {},
@@ -517,7 +517,7 @@ fn set_kind(app: &mut Tern, pane_id: u64, kind: Kind) {
 				.mode
 				.filter(|m| kind.modes(rendered).contains(m))
 				.or_else(|| {
-					Some(crate::session::file::preview_mode(
+					Some(crate::session::file::opening_mode(
 						kind,
 						&pv.target.as_ref()?.path,
 						&app.session.settings.files,

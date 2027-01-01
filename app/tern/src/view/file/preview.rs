@@ -42,6 +42,15 @@ pub(in crate::view) fn preview_text(
 	Some(encoding::decode(&bytes[..end]))
 }
 
+/// A held text document can show source, even for a model. A byte-only
+/// preview of the same type needs the binary viewer instead.
+pub(in crate::view) fn preview_bytes(ui: &mut UiDocument, view: &mut FileView, bytes: &Arc<[u8]>) {
+	if matches!(view.mode(), Mode::Source | Mode::Text) {
+		view.set_mode(ui, None, view.kind().default_mode(true));
+	}
+	view.show_bytes(ui, bytes);
+}
+
 pub(in crate::view) enum PreviewData {
 	/// A native player reads the file itself, or a streamed local copy.
 	Player(Option<LocalCopy>),

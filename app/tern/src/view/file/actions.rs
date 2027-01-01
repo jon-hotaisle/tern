@@ -140,6 +140,9 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 		FileAction::ViewAsText => {
 			if let Some(kind) = app.session.pane(id).and_then(Pane::file).map(|b| b.kind)
 				&& app.files.doc_of_block(id).is_some_and(|d| d.text.is_some())
+				&& kind
+					.modes(true)
+					.contains(&crate::session::file::source_mode(kind))
 			{
 				super::editor_host::mode(app, id, crate::session::file::source_mode(kind));
 			} else {
