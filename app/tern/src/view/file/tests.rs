@@ -555,9 +555,11 @@ fn a_long_ascii_point_cloud_header_does_not_hide_its_source() {
 		"x".repeat(stencil_editor::SNIFF_LEN)
 	);
 	let cloud = file_in(dir.path(), "cloud.pcd", &contents);
-	app.session.remember_file_mode(&cloud.path, Mode::Text);
+	app.session.remember_file_mode(&cloud.path, Mode::Hex);
 	let id = open_row(&mut app, &cloud, Where::Tab);
+	action(&mut app, id, FileAction::ViewAsText);
 	until_text(&mut app, id, &contents);
+	assert_eq!(app.session.settings.files.file_mode(&cloud.path), Some(Mode::Text));
 	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Text);
 }
 
