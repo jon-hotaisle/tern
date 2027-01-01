@@ -319,6 +319,27 @@ fn transfer(app: &mut Tern, from: u64, key: u64, root: NodeId, at: usize) {
 	move_tabs(app, from, Some(key), to, at);
 }
 
+/// A newly opened pane can be swapped into a protected tab. Check the
+/// tab too if no split, PiP, covered block or shell takes over.
+fn retirement_target(app: &Tern, from: u64) -> Option<super::guard::Target> {
+	use super::guard::Target;
+	let tab = &app.session.tabs[app.session.tab_of(from)?];
+	Some(
+		if tab.root == crate::layout::Node::Leaf(from)
+			&& tab.pips.is_empty()
+			&& tab.terminal_glimpse.is_none()
+			&& !app
+				.session
+				.covered(from)
+				.is_some_and(|pane| app.session.parked(pane))
+		{
+			Target::Tab(tab.id)
+		} else {
+			Target::Pane(from)
+		},
+	)
+}
+
 /// A grip can follow the spring-loaded Tern tab over to a new browser.
 /// Only the receiver has to be on stage at that point.
 fn accepts_group(app: &Tern, from: u64, to: u64) -> bool {
@@ -328,6 +349,8 @@ fn accepts_group(app: &Tern, from: u64, to: u64) -> bool {
 		&& app.stage.registered::<Browser>(from).is_some()
 		&& !app.session.parked(from)
 		&& app.session.can_combine_browsers(from, to)
+		&& retirement_target(app, from)
+			.is_some_and(|target| super::guard::locked(app, target).is_none())
 }
 
 /// A browser strip owns even an incompatible browser drop. Only a drop
@@ -389,28 +412,11 @@ pub(super) fn move_tabs(app: &mut Tern, from: u64, key: Option<u64>, to: u64, at
 			.and_then(Pane::tabs)
 			.is_some_and(|t| t.len() == 1);
 	if last {
-		use super::guard::{Target, locked, refuse_locked};
-
-		// A newly opened pane can be swapped into a protected tab. Check
-		// the tab too if no split, PiP, covered block or shell takes over.
-		let Some(at) = app.session.tab_of(from) else {
+		let Some(target) = retirement_target(app, from) else {
 			return;
 		};
-		let tab = &app.session.tabs[at];
-		let target = if tab.root == crate::layout::Node::Leaf(from)
-			&& tab.pips.is_empty()
-			&& tab.terminal_glimpse.is_none()
-			&& !app
-				.session
-				.covered(from)
-				.is_some_and(|pane| app.session.parked(pane))
-		{
-			Target::Tab(tab.id)
-		} else {
-			Target::Pane(from)
-		};
-		if let Some(space) = locked(app, target) {
-			refuse_locked(app, space);
+		if let Some(space) = super::guard::locked(app, target) {
+			super::guard::refuse_locked(app, space);
 			return;
 		}
 	}
@@ -1915,6 +1921,7 @@ mod tests {
 		let (mut app, from, to) = split_browsers();
 		let space = app.session.space;
 		app.session.set_locked(space, true);
+		assert!(!accepts_group(&app, from, to));
 		move_tabs(&mut app, from, Some(0), to, 0);
 		assert!(app.session.pane(from).is_some());
 		app.session.set_locked(space, false);
