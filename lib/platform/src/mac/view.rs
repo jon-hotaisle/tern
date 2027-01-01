@@ -486,7 +486,8 @@ impl Fingers {
 			ScrollPhase::Changed => self.scrolling || moved,
 			_ => false,
 		};
-		(self.scrolling || (moved && step == ScrollPhase::Ended)) && self.interrupt()
+		(self.scrolling || (moved && matches!(step, ScrollPhase::Ended | ScrollPhase::Canceled)))
+			&& self.interrupt()
 	}
 
 	fn step(
@@ -3285,14 +3286,16 @@ mod tests {
 	#[cfg(feature = "webview")]
 	#[test]
 	fn a_flick_reported_only_on_lift_cancels_the_pending_swipe() {
-		let mut fingers = Fingers::default();
-		assert_eq!(
-			fingers.step(3, false, false, || DVec2::ZERO),
-			Some((ScrollPhase::Began, DVec2::ZERO))
-		);
-		assert!(fingers.page_wheel(ScrollPhase::Ended, ScrollPhase::None, true));
-		assert_eq!(fingers.step(3, false, false, || DVec2::new(0.0, 130.0)), None);
-		assert_eq!(fingers.step(2, false, false, || unreachable!()), None);
+		for phase in [ScrollPhase::Ended, ScrollPhase::Canceled] {
+			let mut fingers = Fingers::default();
+			assert_eq!(
+				fingers.step(3, false, false, || DVec2::ZERO),
+				Some((ScrollPhase::Began, DVec2::ZERO))
+			);
+			assert!(fingers.page_wheel(phase, ScrollPhase::None, true));
+			assert_eq!(fingers.step(3, false, false, || DVec2::new(0.0, 130.0)), None);
+			assert_eq!(fingers.step(2, false, false, || unreachable!()), None);
+		}
 	}
 
 	/// A screen block asks for full screen while another window's transition

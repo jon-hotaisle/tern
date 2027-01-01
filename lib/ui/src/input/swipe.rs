@@ -344,14 +344,13 @@ pub(super) fn track(doc: &mut Document, wheel: &Wheel) -> bool {
 	}
 }
 
-/// Ends three-finger swipe state `state` with `Canceled` at `pos` when it is
-/// a claimed swipe; whether a handler ran.
+/// An interruption, unlike a short lift, must not settle on an intermediate
+/// stop. Cancel a claimed swipe at its origin; whether a handler ran.
 fn cancel_fingers(doc: &mut Document, state: Fingers, pos: Vec2) -> bool {
-	let Fingers::Claimed { target, claimant, direction, travel, .. } = state else {
+	let Fingers::Claimed { target, claimant, direction, .. } = state else {
 		return false;
 	};
-	let progress = (travel / doc.host.tuning.swipe.distance).clamp(0.0, 1.0);
-	let end = event(SwipeKind::Fingers, target, pos, direction, ScrollPhase::Canceled, progress);
+	let end = event(SwipeKind::Fingers, target, pos, direction, ScrollPhase::Canceled, 0.0);
 	deliver(doc, claimant, end)
 }
 
@@ -529,13 +528,14 @@ pub(super) fn fingers(
 			let progress = (travel / s.distance).clamp(0.0, 1.0);
 			deliver(doc, claimant, swipe(target, direction, ScrollPhase::Changed, progress))
 		},
-		(
-			ScrollPhase::Ended | ScrollPhase::Canceled,
-			Fingers::Claimed { target, claimant, direction, travel, last },
-		) => {
+		(ScrollPhase::Canceled, Fingers::Claimed { .. }) => {
+			doc.input.fingers = Fingers::Ended;
+			cancel_fingers(doc, state, pos)
+		},
+		(ScrollPhase::Ended, Fingers::Claimed { target, claimant, direction, travel, last }) => {
 			doc.input.fingers = Fingers::Ended;
 			let progress = (travel / s.distance).clamp(0.0, 1.0);
-			let end = if phase == ScrollPhase::Ended && commits(s, progress, last) {
+			let end = if commits(s, progress, last) {
 				doc.input.swipe_claimed = true;
 				ScrollPhase::Ended
 			} else {
