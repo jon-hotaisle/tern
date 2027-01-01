@@ -625,7 +625,8 @@ fn discarding_json_edits_opens_the_saved_array_as_a_table() {
 	until_text(&mut app, id, text);
 	let h = open_document(&mut app, id, &file, false);
 	replace_document(&mut app, h, r#"[{"id":2}]"#);
-	close::answer(&mut app, Ask::Table(id), &DialogResult::Message { button: 1, checked: false });
+	let request = Ask::Table(id, close::request_table(&mut app, id).unwrap());
+	close::answer(&mut app, request, &DialogResult::Message { button: 1, checked: false });
 	until(&mut app, "saved table", |app| {
 		app.session
 			.focus_id()
@@ -648,7 +649,8 @@ fn a_later_view_choice_cancels_an_outstanding_table_switch() {
 	until_text(&mut app, id, text);
 	let h = open_document(&mut app, id, &file, false);
 	replace_document(&mut app, h, r#"[{"id":2}]"#);
-	close::answer(&mut app, Ask::Table(id), &DialogResult::Message { button: 1, checked: false });
+	let request = Ask::Table(id, close::request_table(&mut app, id).unwrap());
+	close::answer(&mut app, request, &DialogResult::Message { button: 1, checked: false });
 	editor_host::mode(&mut app, id, Mode::Outline);
 	until(&mut app, "saved header", |app| app.files.fetches.is_empty());
 	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Outline);
@@ -667,7 +669,8 @@ fn discarding_a_json_array_does_not_open_a_plain_object_as_a_table() {
 	let h = open_document(&mut app, id, &file, false);
 	replace_document(&mut app, h, r#"[{"id":1}]"#);
 	assert!(record::offers_table(app.files.doc_of_block(id).unwrap()));
-	close::answer(&mut app, Ask::Table(id), &DialogResult::Message { button: 1, checked: false });
+	let request = Ask::Table(id, close::request_table(&mut app, id).unwrap());
+	close::answer(&mut app, request, &DialogResult::Message { button: 1, checked: false });
 	until(&mut app, "saved header", |app| app.files.fetches.is_empty());
 	until_text(&mut app, id, text);
 	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Source));

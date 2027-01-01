@@ -204,12 +204,15 @@ pub fn show_table(app: &mut Tern, id: u64) {
 	else {
 		return;
 	};
+	let Some(choice) = request_table(app, id) else {
+		return;
+	};
 	// Keep the visible view selected while waiting for a prompt or disk.
 	if let Some(handle) = file_handle(app, id) {
 		handle.with_view(&mut app.ui, |ui, view| view.reset_mode_control(ui));
 	}
 	if !loses_text(app, id) {
-		saved_table(app, id, false);
+		saved_table(app, id, choice, false);
 		return;
 	}
 	let message = MessageBox {
@@ -231,12 +234,12 @@ pub fn show_table(app: &mut Tern, id: u64) {
 		cancel:   Some(2),
 		checkbox: None,
 	};
-	ask_message(app, Question::safe(message), Ask::Table(id));
+	ask_message(app, Question::safe(message), Ask::Table(id, choice));
 }
 
 /// Another mode click replaces the block's choice and cancels this switch,
 /// whether it is waiting for a save or for the saved file's header.
-fn request_table(app: &mut Tern, id: u64) -> Option<crate::session::file::ModeChoice> {
+pub(super) fn request_table(app: &mut Tern, id: u64) -> Option<crate::session::file::ModeChoice> {
 	let block = app.session.pane(id)?.file()?;
 	let choice = crate::session::file::ModeChoice::new(
 		&app.session.settings.files,
@@ -250,10 +253,7 @@ fn request_table(app: &mut Tern, id: u64) -> Option<crate::session::file::ModeCh
 
 /// The table reads disk. Edits kept by a second block or about to be
 /// discarded may be the only reason a JSON object looks like records.
-fn saved_table(app: &mut Tern, id: u64, discard: bool) {
-	let Some(choice) = request_table(app, id) else {
-		return;
-	};
+fn saved_table(app: &mut Tern, id: u64, choice: crate::session::file::ModeChoice, discard: bool) {
 	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
 		return;
 	};
@@ -468,13 +468,14 @@ pub(super) fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 			app.session.close_pane(block);
 		},
 		// Save, then the table once it is written.
-		(Ask::Table(block), DialogResult::Message { button: 0, .. }) => {
-			if let Some(choice) = request_table(app, block) {
-				save_then(app, block, Leave::Table(choice));
+		(Ask::Table(block, choice), DialogResult::Message { button, .. })
+			if app.files.choices.get(&block).and_then(|c| c.table) == Some(choice) =>
+		{
+			match button {
+				0 => save_then(app, block, Leave::Table(choice)),
+				1 => saved_table(app, block, choice, true),
+				_ => {},
 			}
-		},
-		(Ask::Table(block), DialogResult::Message { button: 1, .. }) => {
-			saved_table(app, block, true);
 		},
 		(Ask::Overwrite(block, hash), DialogResult::Message { button: 0, .. }) => {
 			if let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) {

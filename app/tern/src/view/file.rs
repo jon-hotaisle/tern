@@ -880,7 +880,7 @@ enum Ask {
 	CloseAll { blocks: Vec<u64>, target: guard::Target },
 	/// Save, don't save or cancel showing dirty block `id`'s file as a
 	/// table ([`show_table`]).
-	Table(u64),
+	Table(u64, crate::session::file::ModeChoice),
 	/// Overwrite a file that changed on disk (its hash now).
 	Overwrite(u64, u64),
 }
@@ -889,7 +889,7 @@ impl Ask {
 	/// The blocks asked about.
 	fn blocks(&self) -> &[u64] {
 		match self {
-			Self::SaveAs(id) | Self::Close(id) | Self::Table(id) | Self::Overwrite(id, _) => {
+			Self::SaveAs(id) | Self::Close(id) | Self::Table(id, _) | Self::Overwrite(id, _) => {
 				std::slice::from_ref(id)
 			},
 			Self::CloseAll { blocks, .. } => blocks,

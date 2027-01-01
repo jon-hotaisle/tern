@@ -4988,6 +4988,7 @@ impl Session {
 		settings.clamp();
 		let old_chrome = self.settings.window_chrome();
 		let new_chrome = settings.window_chrome();
+		self.reconcile_file_choices(&settings.files);
 		self.settings = settings;
 		self.apply_settings_chrome(&old_chrome, &new_chrome);
 		self.save_settings();

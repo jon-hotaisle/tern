@@ -191,7 +191,7 @@ enum Then {
 	/// Quitting Tern.
 	Quit,
 	/// Showing this block's file as text in its place ([`show_text`]).
-	Text(u64),
+	Text(u64, crate::session::file::ModeChoice),
 }
 
 /// Where a block's database stands.
@@ -3498,7 +3498,7 @@ fn continue_close(app: &mut Tern, then: Then) {
 			guard::close(app, target);
 		},
 		Then::Quit => super::windows::quit::go_on(app),
-		Then::Text(id) => swap_to_text(app, id),
+		Then::Text(id, choice) => swap_to_text(app, id, choice),
 	}
 	// A guard that returned before reaching the sequence (a locked
 	// session) leaves no flag behind.
@@ -3894,15 +3894,20 @@ pub fn open_recent(app: &mut Tern) {
 /// The block's close steps come first (the Edit Cell sheet's edit, unsaved
 /// SQL tabs), as when it closes.
 pub fn show_text(app: &mut Tern, id: u64) {
-	if !sequence(app, &[id], Then::Text(id)) {
-		swap_to_text(app, id);
+	let Some(path) = app.session.pane(id).and_then(|p| p.sqlite()?.target.path()) else {
+		return;
+	};
+	let mode = crate::session::file::source_mode(stencil_code::Kind::guess(path));
+	let choice = crate::session::file::ModeChoice::new(&app.session.settings.files, path, mode);
+	if !sequence(app, &[id], Then::Text(id, choice)) {
+		swap_to_text(app, id, choice);
 	}
 }
 
 /// Puts SQLite block `id`'s file's text in its place now.
-fn swap_to_text(app: &mut Tern, id: u64) {
+fn swap_to_text(app: &mut Tern, id: u64, choice: crate::session::file::ModeChoice) {
 	if let Some(text) = app.session.swap_to_text(id) {
-		super::file::remember_table_source(app, text);
+		super::file::remember_table_source(app, text, choice);
 		super::file::replace_page(app, id, text);
 		tracing::debug!(id, text, "table shown as text");
 	}
