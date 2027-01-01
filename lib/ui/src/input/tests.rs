@@ -5312,39 +5312,15 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 	}
 	assert_eq!(app.log.borrow().last().map(String::as_str), Some("Fingers Down Canceled 0.00"));
 
-	// A host cancellation, before or after claim, swallows exactly one
-	// discrete repeat, not a later deliberate swipe.
-	for claimed in [true, false] {
-		let (mut app, _, item) = swipe_app(true);
-		if claimed {
-			send(&mut app, fingers(0.0, 0.0, Began), Some(item));
-			send(&mut app, fingers(0.0, 60.0, Changed), Some(item));
-			send(&mut app, fingers(0.0, 0.0, Canceled), Some(item));
-			app.ui.update(app.ui.now + 1000.0);
-		}
-		app.log.clear();
-		// Lift after the sustained page scroll must not notify the
-		// claimant twice, even when the interruption was long ago.
-		send(&mut app, fingers(0.0, 60.0, Canceled), Some(item));
-		assert!(app.log.is_empty());
-		let back =
-			InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Right };
-		send(&mut app, back, Some(item));
-		assert_eq!(app.log, ["Fingers Right Ended 1.00"]);
-		app.log.clear();
-		let swipe =
-			InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Down };
-		send(&mut app, swipe.clone(), Some(item));
-		assert!(app.log.is_empty());
-		send(&mut app, swipe.clone(), Some(item));
-		assert_eq!(app.log, ["Fingers Down Ended 1.00"]);
-
-		app.log.clear();
-		send(&mut app, fingers(0.0, 60.0, Canceled), Some(item));
-		app.ui.update(app.ui.now + 1000.0);
-		send(&mut app, swipe, Some(item));
-		assert_eq!(app.log, ["Fingers Down Ended 1.00"]);
-	}
+	// A page consumed the raw gesture and its repeat. The very next
+	// discrete gesture must still reach the document, even in that direction.
+	app.log.clear();
+	send(
+		&mut app,
+		InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Down },
+		Some(item),
+	);
+	assert_eq!(app.log, ["Fingers Down Ended 1.00"]);
 
 	// Unclaimed: offered once, then ignored.
 	let (mut app, _, item) = swipe_app(false);

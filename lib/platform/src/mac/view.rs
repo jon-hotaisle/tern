@@ -467,9 +467,16 @@ struct Fingers {
 	/// Travel while suppressed, to recognize a discrete repeat on lift.
 	travel:     DVec2,
 	/// The page's wheel can follow the raw lift in the same input batch.
-	lift:       Option<(f64, Vec2)>,
+	lift:       Option<Lift>,
 	/// A page-owned lift can be repeated as a swipe even with no travel.
 	repeat:     Option<f64>,
+}
+
+#[derive(Clone, Copy)]
+struct Lift {
+	at:       f64,
+	pos:      Vec2,
+	discrete: Option<crate::SwipeDirection>,
 }
 
 /// Allow one frame for the page to take a just-ended touch sequence.
@@ -479,9 +486,9 @@ impl Fingers {
 	/// Hold a page's raw commit for the wheel from the same input batch.
 	/// A suppressed trio has already lost arbitration, even if the device
 	/// sampled no travel between landing and lifting.
-	fn lift_over_page(&mut self, phase: ScrollPhase, at: f64, pos: Vec2) -> bool {
+	fn record_lift(&mut self, phase: ScrollPhase, at: f64, pos: Vec2) -> bool {
 		if phase == ScrollPhase::Ended {
-			self.lift = Some((at, pos));
+			self.lift = Some(Lift { at, pos, discrete: None });
 			return true;
 		}
 		if phase == ScrollPhase::Canceled && self.last.is_none() {
@@ -491,13 +498,13 @@ impl Fingers {
 	}
 
 	/// A late callback for an older gesture cannot end a newer one.
-	fn finish_lift(&mut self, at: f64) -> Option<Vec2> {
-		let (stamp, pos) = self.lift?;
-		if stamp.to_bits() != at.to_bits() {
+	fn finish_lift(&mut self, at: f64) -> Option<(Vec2, Option<crate::SwipeDirection>)> {
+		let lift = self.lift?;
+		if lift.at.to_bits() != at.to_bits() {
 			return None;
 		}
 		self.lift = None;
-		Some(pos)
+		Some((lift.pos, lift.discrete))
 	}
 
 	fn repeats_lift(&mut self, at: f64, direction: crate::SwipeDirection) -> bool {
@@ -512,8 +519,13 @@ impl Fingers {
 		if raw.is_some_and(|raw| raw != direction) {
 			return false;
 		}
+		if let Some(lift) = &mut self.lift {
+			// Let the document decide whether the raw swipe was claimed.
+			// If not, the discrete event can still navigate page history.
+			lift.discrete = Some(direction);
+			return true;
+		}
 		self.suppressed
-			|| self.lift.is_some()
 			|| self.repeat.take().is_some_and(|lift| {
 				// Use input timestamps, not time spent sitting on the main queue.
 				(0.0..=LIFT_GRACE.as_secs_f64()).contains(&(at - lift))
@@ -522,8 +534,8 @@ impl Fingers {
 
 	/// Whether an outstanding swipe needs a cancellation.
 	fn interrupt(&mut self) -> bool {
-		if let Some((at, _)) = self.lift.take() {
-			self.repeat = Some(at);
+		if let Some(lift) = self.lift.take() {
+			self.repeat = lift.discrete.is_none().then_some(lift.at);
 			return true;
 		}
 		let cancel = !self.suppressed && self.last.is_some();
@@ -591,8 +603,7 @@ impl Fingers {
 			} else {
 				ScrollPhase::Ended
 			};
-			let travel = self.travel;
-			return Some((phase, if suppressed { travel } else { DVec2::ZERO }));
+			return Some((phase, DVec2::ZERO));
 		}
 		let at = centroid();
 		let last = self.last.replace(at);
@@ -3102,9 +3113,9 @@ impl StencilView {
 			.filter(|t| !t.isResting())
 			.collect();
 		if touches.len() == 3
-			&& let Some((stamp, _)) = iv.fingers.get().lift
+			&& let Some(lift) = iv.fingers.get().lift
 		{
-			self.finish_lift(stamp);
+			self.finish_lift(lift.at);
 		}
 		let mut fingers = iv.fingers.get();
 		let step = fingers.step(touches.len(), canceled, NSEvent::pressedMouseButtons() != 0, || {
@@ -3121,9 +3132,9 @@ impl StencilView {
 		};
 		let pos = self.event_pos(event);
 		let at = event.timestamp();
-		if matches!(phase, ScrollPhase::Ended | ScrollPhase::Canceled)
-			&& self.under_web_view(event.locationInWindow())
-			&& fingers.lift_over_page(phase, at, pos)
+		if (phase == ScrollPhase::Canceled
+			|| phase == ScrollPhase::Ended && self.under_web_view(event.locationInWindow()))
+			&& fingers.record_lift(phase, at, pos)
 		{
 			iv.fingers.set(fingers);
 			let view = MainThreadBound::new(Weak::from(self), self.mtm());
@@ -3143,9 +3154,12 @@ impl StencilView {
 
 	fn finish_lift(&self, at: f64) {
 		let mut fingers = self.ivars().fingers.get();
-		if let Some(pos) = fingers.finish_lift(at) {
+		if let Some((pos, discrete)) = fingers.finish_lift(at) {
 			self.ivars().fingers.set(fingers);
 			self.dispatch(Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase: ScrollPhase::Ended });
+			if let Some(direction) = discrete {
+				self.dispatch(Event::Swipe { pos, direction });
+			}
 		}
 	}
 
@@ -3386,10 +3400,7 @@ mod tests {
 		assert_eq!(touch(&mut fingers, 3, 90.0), None);
 		assert!(!fingers.page_wheel(1, Ended, ScrollPhase::None, false));
 		assert_eq!(touch(&mut fingers, 3, 150.0), None);
-		assert_eq!(
-			touch(&mut fingers, 0, 0.0),
-			Some((ScrollPhase::Canceled, DVec2::new(0.0, 150.0)))
-		);
+		assert_eq!(touch(&mut fingers, 0, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
 		// A quick upward flick coasts with no finger phase. Another
 		// contact mustn't pull the tab strip down between wheel events.
 		assert!(!fingers.page_wheel(1, ScrollPhase::None, Began, true));
@@ -3401,10 +3412,7 @@ mod tests {
 		assert_eq!(fingers.scrolling, Some(1));
 		fingers.detach(1);
 		assert_eq!(touch(&mut fingers, 3, 200.0), None);
-		assert_eq!(
-			touch(&mut fingers, 0, 0.0),
-			Some((ScrollPhase::Canceled, DVec2::new(0.0, 200.0)))
-		);
+		assert_eq!(touch(&mut fingers, 0, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
 		// A fresh, intentional three-finger gesture works again.
 		assert_eq!(touch(&mut fingers, 3, 0.0), Some((Began, DVec2::ZERO)));
 		assert_eq!(touch(&mut fingers, 3, 90.0), Some((Changed, DVec2::new(0.0, 90.0))));
@@ -3447,7 +3455,7 @@ mod tests {
 			assert_eq!(fingers.step(3, false, false, || DVec2::new(0.0, 130.0)), None);
 			assert_eq!(
 				fingers.step(2, false, false, || unreachable!()),
-				Some((ScrollPhase::Canceled, DVec2::new(0.0, 130.0)))
+				Some((ScrollPhase::Canceled, DVec2::ZERO))
 			);
 
 			// In the opposite order the zero-delta wheel start is enough:
@@ -3476,7 +3484,7 @@ mod tests {
 				let travel = DVec2::new(0.0, 130.0);
 				assert_eq!(f.step(3, false, false, || travel), Some((Changed, travel)));
 				let (phase, _) = f.step(0, false, false, || unreachable!()).unwrap();
-				assert!(f.lift_over_page(phase, at, Vec2::ZERO));
+				assert!(f.record_lift(phase, at, Vec2::ZERO));
 			};
 			swipe(&mut fingers, 1.0);
 			assert!(fingers.page_wheel(1, wheel, ScrollPhase::None, true));
@@ -3486,7 +3494,13 @@ mod tests {
 			fingers.page_wheel(1, Ended, ScrollPhase::None, false);
 			swipe(&mut fingers, 2.0);
 			assert_eq!(fingers.finish_lift(1.0), None);
-			assert_eq!(fingers.finish_lift(2.0), Some(Vec2::ZERO));
+			assert!(fingers.repeats_lift(2.002, crate::SwipeDirection::Down));
+			assert_eq!(
+				fingers.finish_lift(2.0),
+				Some((Vec2::ZERO, Some(crate::SwipeDirection::Down)))
+			);
+			swipe(&mut fingers, 3.0);
+			assert_eq!(fingers.finish_lift(3.0), Some((Vec2::ZERO, None)));
 		}
 	}
 
@@ -3501,7 +3515,7 @@ mod tests {
 				assert_eq!(fingers.step(3, false, false, || DVec2::new(0.0, y)), None);
 			}
 			let (phase, _) = fingers.step(0, false, false, || unreachable!()).unwrap();
-			assert!(!fingers.lift_over_page(phase, 1.0, Vec2::ZERO));
+			assert!(!fingers.record_lift(phase, 1.0, Vec2::ZERO));
 			assert!(fingers.repeats_lift(1.002, crate::SwipeDirection::Down));
 			assert!(!fingers.repeats_lift(1.004, crate::SwipeDirection::Down));
 			assert_eq!(

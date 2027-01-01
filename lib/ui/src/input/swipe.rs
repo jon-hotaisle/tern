@@ -530,18 +530,10 @@ pub(super) fn fingers(
 			let progress = (travel / s.distance).clamp(0.0, 1.0);
 			deliver(doc, claimant, swipe(target, direction, ScrollPhase::Changed, progress))
 		},
-		// Even if the host suppressed the gesture from the outset, a
-		// discrete repeat after lift still belongs to the canceled trio.
 		(ScrollPhase::Canceled, _) => {
-			// A canceled lift can carry the travel the host withheld. Do
-			// not mistake e.g. a mouse Back event for a vertical repeat.
-			doc.input.fingers = match state {
-				Fingers::Claimed { direction, .. } => Fingers::Ended(doc.now, direction),
-				_ if delta.length() >= s.fingers_decide => {
-					lean(s, delta).map_or(Fingers::Idle, |direction| Fingers::Ended(doc.now, direction))
-				},
-				_ => Fingers::Idle,
-			};
+			// The host owns any repeat of a gesture it canceled. Only a
+			// raw lift claimed here needs deduplication in the document.
+			doc.input.fingers = Fingers::Idle;
 			cancel_fingers(doc, state, pos)
 		},
 		(ScrollPhase::Ended, Fingers::Claimed { target, claimant, direction, travel, last }) => {
