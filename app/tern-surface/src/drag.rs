@@ -53,7 +53,7 @@ use crate::{
 };
 
 /// How far a mouse press moves before it lifts a child or link (window px).
-pub(crate) const THRESHOLD: f32 = 4.0;
+pub const THRESHOLD: f32 = 4.0;
 
 /// How long a landed child shows where it landed when no frame redraws its
 /// container (ms).
