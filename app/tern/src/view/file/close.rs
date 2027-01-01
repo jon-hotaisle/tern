@@ -202,6 +202,7 @@ pub fn show_table(app: &mut Tern, id: u64) {
 		return;
 	};
 	if !loses_text(app, id) {
+		remember_table(app, id);
 		swap_to_table(app, id);
 		return;
 	}
@@ -229,6 +230,14 @@ pub fn show_table(app: &mut Tern, id: u64) {
 		checkbox: None,
 	};
 	ask_message(app, Question::safe(message), Ask::Table(id));
+}
+
+/// Confirmation, not completion of an asynchronous save, orders choices.
+fn remember_table(app: &mut Tern, id: u64) {
+	if let Some(block) = app.session.pane(id).and_then(Pane::file) {
+		let path = block.file.path.clone();
+		app.session.remember_file_mode(&path, Mode::Table);
+	}
 }
 
 /// Puts file block `id`'s file's table in its place now.
@@ -385,9 +394,11 @@ pub(super) fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		},
 		// Save, then the table once it is written.
 		(Ask::Table(block), DialogResult::Message { button: 0, .. }) => {
+			remember_table(app, block);
 			save_then(app, block, Leave::Table);
 		},
 		(Ask::Table(block), DialogResult::Message { button: 1, .. }) => {
+			remember_table(app, block);
 			if let Some(doc) = app.files.doc_of_block(block).map(|d| d.id) {
 				app.files.client.revert(doc);
 			}

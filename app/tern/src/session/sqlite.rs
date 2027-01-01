@@ -330,7 +330,6 @@ impl Session {
 	/// is no file block.
 	pub fn swap_to_table(&mut self, id: u64) -> Option<u64> {
 		let file = self.pane(id)?.file()?.file.clone();
-		self.remember_file_mode(&file.path, stencil_code::Mode::Table);
 		let cwd = file.dir();
 		let new = self.id_on(file.host);
 		let target = Target::File { path: file.path, read_only: false };

@@ -1547,6 +1547,7 @@ impl Session {
 			.and_then(Pane::page)
 			.map(|page| (page.profile.clone(), page.zoom));
 		self.retarget(id, file, self.settings.files.markdown_rendered);
+		self.set_file_source(id);
 		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut) {
 			block.page = look;
 		}
@@ -1902,6 +1903,17 @@ mod tests {
 		let table = s.swap_to_table(id).unwrap();
 		let text = s.swap_to_text(table).unwrap();
 		assert_eq!(mode(&s, text), Mode::Source);
+	}
+
+	#[test]
+	fn a_page_source_request_does_not_follow_or_replace_a_later_html_preference() {
+		let mut s = session();
+		let file = FileRef::local("/tmp/page.html");
+		let id = s.new_browser("file:///tmp/page.html", Where::Tab);
+		s.remember_file_mode(&file.path, Mode::Hex);
+		s.show_page_source(id, file.clone());
+		assert_eq!(s.pane(id).unwrap().file().unwrap().mode, Mode::Text);
+		assert_eq!(s.settings.files.file_mode(&file.path), Some(Mode::Hex));
 	}
 
 	#[test]
