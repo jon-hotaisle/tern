@@ -888,7 +888,7 @@ fn launch(executable: PathBuf, wake: &Wake, channel: &Channel) -> Result<Launche
 	#[cfg(target_os = "macos")]
 	let thread = writer.spawn({
 		let (heard, wake) = (heard.clone(), wake.clone());
-		move || match start_process(executable, &heard, &wake) {
+		move || match start_process(&executable, &heard, &wake) {
 			Ok(input) => write(input, &frames),
 			Err(why) => {
 				if heard.send(Incoming::Exited(why)).is_ok() {
@@ -899,7 +899,7 @@ fn launch(executable: PathBuf, wake: &Wake, channel: &Channel) -> Result<Launche
 	});
 	#[cfg(not(target_os = "macos"))]
 	let thread = {
-		let input = start_process(executable, &heard, wake)?;
+		let input = start_process(&executable, &heard, wake)?;
 		writer.spawn(move || write(input, &frames))
 	};
 	thread.map_err(|e| format!("ABHost's threads do not start: {e}"))?;
@@ -908,16 +908,16 @@ fn launch(executable: PathBuf, wake: &Wake, channel: &Channel) -> Result<Launche
 
 /// Spawns the child and its output readers, returning its input to the writer.
 fn start_process(
-	executable: PathBuf,
+	executable: &Path,
 	heard: &flume::Sender<Incoming>,
 	wake: &Wake,
 ) -> Result<ChildStdin, String> {
-	let mut command = Command::new(&executable);
+	let mut command = Command::new(executable);
 	#[cfg(target_os = "macos")]
 	if std::env::var_os("FONTCONFIG_FILE").is_none()
 		&& std::env::var_os("FONTCONFIG_PATH").is_none()
 		&& let Some(cache) = stencil_os::user::Env::current().cache_dir(&crate::app_identity().id)
-		&& let Some((dir, file)) = font_config(&executable, &cache.join("WebKitFonts"))
+		&& let Some((dir, file)) = font_config(executable, &cache.join("WebKitFonts"))
 	{
 		command
 			.env("FONTCONFIG_PATH", dir)
