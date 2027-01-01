@@ -1885,6 +1885,20 @@ mod tests {
 		assert!(app.session.open_web_tab(first, "https://two.example/", 0));
 		Command::FontUp.run_with_target(&mut app, Some(target));
 		assert_eq!(app.session.pane(first).unwrap().page().unwrap().zoom, 1.0);
+		// A replacement must not inherit a pending command for the last tab.
+		let second = app.session.pane(first).unwrap().tabs().unwrap().shown_key();
+		palette::close(&mut app);
+		app.render();
+		palette::open(&mut app);
+		let target = app.palette.size_target;
+		assert!(matches!(target, super::super::zoom::SizeTarget::Page { .. }));
+		edit_tabs(&mut app, first, TabEdit::Close(second));
+		assert!(
+			app.session
+				.open_web_tab(first, "https://replacement.example/", 0)
+		);
+		Command::FontUp.run_with_target(&mut app, Some(target));
+		assert_eq!(app.session.pane(first).unwrap().page().unwrap().zoom, 1.0);
 		let other = app
 			.session
 			.new_browser("https://three.example/", Where::Beside);
