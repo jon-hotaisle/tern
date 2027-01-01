@@ -651,6 +651,24 @@ fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
 		true
 	});
 	ui.set_attr(view.field(), "title", Command::FocusAddress.title());
+	ui.on(view.root(), EventKind::Native, move |doc, ev| {
+		// A press inside a native page never reaches the document's normal
+		// blur handler. Autofocus, in contrast, must not steal the sidebar.
+		if matches!(WebEvent::of(ev), Some(WebEvent::PointerFocus))
+			&& view.page(doc) == Some(ev.target)
+			&& let Some(focus) = doc.focused()
+		{
+			super::defer(doc, move |app| {
+				if app.ui.focused() == Some(focus)
+					&& (super::files::has_focus(app)
+						|| super::inspector_dock::has_focus(app)
+						|| super::prefs::has_focus(app))
+				{
+					app.ui.blur();
+				}
+			});
+		}
+	});
 	ui.on(view.root(), EventKind::Magnify, move |doc, ev| {
 		if ev.is_prevented() || doc.closest(ev.current, ".pip:not(.pip-expanded)").is_some() {
 			return;
@@ -1328,8 +1346,14 @@ fn overlay_open(app: &Tern) -> bool {
 	app.ui.layer_owns_keys()
 		|| super::phone_sheet::is_open(app)
 		|| super::palette::is_open(app)
-		|| super::search::is_open(app)
 		|| super::menus::is_open(app)
+		|| content_overlay(app)
+}
+
+/// Unlike menus, the palette and the phone's pane controls, these surfaces
+/// are destinations themselves, not command launchers for the active page.
+pub(super) fn content_overlay(app: &Tern) -> bool {
+	super::search::is_open(app)
 		|| super::picker::is_open(app)
 		|| super::theme_picker::is_open(app)
 		|| super::inbox::is_open(app)
@@ -1518,6 +1542,26 @@ mod tests {
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
+
+	#[test]
+	fn clicking_the_page_returns_size_commands_from_files_but_autofocus_does_not() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		app.render();
+		let page = web(&app, id).unwrap().page(&app.ui).unwrap();
+		Command::FocusFileTree.run(&mut app);
+		let font = app.session.settings.font_size;
+		stencil_webview::deliver(&mut app.ui, page, WebEvent::Focus(true));
+		app.drain_deferred();
+		Command::FontUp.run(&mut app);
+		assert_eq!(app.session.settings.font_size, font + 1);
+		stencil_webview::deliver(&mut app.ui, page, WebEvent::PointerFocus);
+		app.drain_deferred();
+		Command::FontUp.run(&mut app);
+		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.1);
+		assert_eq!(app.session.settings.font_size, font + 1);
+	}
 
 	#[test]
 	fn dropping_a_link_navigates_the_shown_tab_of_the_target_block() {

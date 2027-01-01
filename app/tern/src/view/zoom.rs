@@ -133,7 +133,9 @@ pub(super) fn page_target(app: &Tern) -> Option<(u64, f32)> {
 			(n == app.tree.root && super::files::is_open(app))
 				|| (n == super::prefs::root(app) && super::prefs::is_open(app))
 		})
-	}) || super::quicklook::is_open(app)
+	}) || super::browser::content_overlay(app)
+		|| super::peek::is_open(app)
+		|| super::inspector_dock::has_focus(app)
 		|| super::draft::is_open(app)
 	{
 		return None;
@@ -222,8 +224,9 @@ fn magnify(app: &mut Tern, phase: ScrollPhase, ev_scale: f32) {
 pub fn magnify_page(app: &mut Tern, id: u64, ev: &mut Event) {
 	// Only the native page can handle pass-through. Over the toolbar
 	// the same gesture still adjusts the tab's layout zoom.
-	if super::browser::pinch_to_page_active(app)
-		&& app.ui.closest(ev.target, ".kit-web-pages").is_some()
+	let page = app.ui.closest(ev.target, ".kit-web-pages").is_some();
+	if (page && super::browser::pinch_to_page_active(app))
+		|| (!page && !app.session.settings.pinch_zoom)
 	{
 		app.zoom.page = None;
 		return;

@@ -112,21 +112,27 @@ fn a_toolbar_pinch_has_no_native_page_to_pass_the_gesture_to() {
 	let mut ev = Event::new(EventKind::Magnify, toolbar);
 	ev.phase = ScrollPhase::Began;
 	ev.scale = 1.25;
+	app.session.settings.pinch_zoom = false;
+	zoom::magnify_page(&mut app, id, &mut ev);
+	assert_eq!(page_slot(&mut app, id).page_zoom, 1.0);
+	app.session.settings.pinch_zoom = true;
 	zoom::magnify_page(&mut app, id, &mut ev);
 	assert_eq!(page_slot(&mut app, id).page_zoom, 1.25);
 }
 
 #[test]
-fn size_commands_in_settings_leave_the_browser_behind_it_alone() {
-	let mut app = test_app(false);
-	let id = app.session.new_browser("https://example.com/", Where::Tab);
-	app.render();
-	let font = app.session.settings.font_size;
-	Command::Preferences.run(&mut app);
-	app.render();
-	Command::FontUp.run(&mut app);
-	assert_eq!(app.session.settings.font_size, font + 1);
-	assert_eq!(page_slot(&mut app, id).page_zoom, 1.0);
+fn size_commands_in_overlays_leave_the_browser_behind_them_alone() {
+	for command in [Command::Preferences, Command::SearchProject, Command::MissionControl] {
+		let mut app = test_app(false);
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		app.render();
+		let font = app.session.settings.font_size;
+		command.run(&mut app);
+		app.render();
+		Command::FontUp.run(&mut app);
+		assert_eq!(app.session.settings.font_size, font + 1, "{command:?}");
+		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.0, "{command:?}");
+	}
 }
 
 #[test]
