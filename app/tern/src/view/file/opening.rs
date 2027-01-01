@@ -188,11 +188,7 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 	let page = pages
 		&& crate::session::SHOWS_PAGES
 		&& open.line.is_none()
-		&& matches!(T::from_path(&open.file.path), Some(T::Html | T::Xhtml))
-		&& !matches!(
-			app.session.settings.files.file_mode(&open.file.path),
-			Some(Mode::Text | Mode::Hex)
-		);
+		&& matches!(T::from_path(&open.file.path), Some(T::Html | T::Xhtml));
 	let glimpse = app.session.glimpse().map(|g| g.pane);
 	let looked = glimpse.filter(|&id| shown_file(app, id).as_ref() == Some(&open.file));
 	// Opened to stay, the page the glimpse shows is kept there; for another
@@ -254,7 +250,11 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 			.is_some_and(|r| r.epoch == epoch && r.reading);
 		let route = Route {
 			epoch,
-			page,
+			page: page
+				&& !matches!(
+					app.session.settings.files.file_mode(&open.file.path),
+					Some(Mode::Text | Mode::Hex)
+				),
 			how: open.how,
 			at_line: open.line.is_some(),
 			origin,

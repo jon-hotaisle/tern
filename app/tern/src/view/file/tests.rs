@@ -547,6 +547,24 @@ fn viewing_markdown_as_text_from_hex_chooses_source_for_the_next_file() {
 	assert_eq!((block.kind, block.mode), (Kind::Markdown, Mode::Source));
 }
 
+#[test]
+fn choosing_html_source_only_changes_new_pages() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "first.html", HTML);
+	let page = open_row(&mut app, &file, Where::Tab);
+	until_page(&mut app, page, &file);
+	let other = file_in(dir.path(), "other.html", HTML);
+	let source = open_row(&mut app, &other, Where::Tab);
+	until_page(&mut app, source, &other);
+	show_source(&mut app, source);
+	until_text(&mut app, source, HTML);
+	assert_eq!(open_row(&mut app, &file, Where::Default), page);
+	assert_eq!(app.session.page_file(page), Some(file));
+	let new = open_row(&mut app, &file_in(dir.path(), "new.html", HTML), Where::Tab);
+	until_text(&mut app, new, HTML);
+}
+
 /// Source and Rendered swap the text and the page in one block, which stays
 /// the glimpse, and a glimpse switched to its source is kept as that.
 #[test]
