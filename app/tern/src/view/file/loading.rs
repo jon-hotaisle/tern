@@ -123,15 +123,13 @@ fn read_whole(app: &mut Tern, id: u64, file: &FileRef, head: Vec<u8>, size: u64,
 		if let Some(d) = app.files.doc_mut(id) {
 			match read {
 				Ok((bytes, size)) => {
-					// A watched cloud's ASCII declaration can be beyond the
-					// signature window. Recheck the same prefix the text hub got.
+					// A watched cloud's ASCII declaration can be beyond the first
+					// block.
 					if changed
 						&& d.kind == Kind::Model
 						&& bytes.len() > stencil_editor::SNIFF_LEN
-						&& !crate::files::requires_bytes(
-							&d.file.path,
-							&bytes[..bytes.len().min(TEXT_BYTES as usize)],
-						) {
+						&& !crate::files::requires_bytes(&d.file.path, &bytes)
+					{
 						app.files.reopen(id);
 						return;
 					}

@@ -552,7 +552,7 @@ fn a_long_ascii_point_cloud_header_does_not_hide_its_source() {
 	let (mut app, _) = window_on(&hub(), dir.path());
 	let contents = format!(
 		"# .PCD v0.7\n# {}\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nPOINTS 1\nDATA ascii\n1 2 3\n",
-		"x".repeat(stencil_editor::SNIFF_LEN)
+		"x".repeat(crate::files::disk::BLOCK)
 	);
 	let cloud = file_in(dir.path(), "cloud.pcd", &contents);
 	app.session.remember_file_mode(&cloud.path, Mode::Hex);

@@ -71,7 +71,8 @@ pub(in crate::view) enum PreviewData {
 fn preview_kind(kind: Kind, path: &std::path::Path, head: &[u8], mode: Option<Mode>) -> Kind {
 	match (kind, mode) {
 		(Kind::Model, Some(Mode::Text | Mode::Source))
-			if !stencil_filetype::sniff_binary(head) && !stencil_editor::binary_model(path, head) =>
+			if !stencil_filetype::sniff_binary(head)
+				&& stencil_editor::binary_model(path, head).break_value() == Some(false) =>
 		{
 			Kind::Code
 		},
