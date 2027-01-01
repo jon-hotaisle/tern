@@ -43,12 +43,12 @@ pub(crate) const fn accepts_text(kind: stencil_code::Kind) -> bool {
 
 /// Decide on the raw prefix, before a text decoder can change a signature or
 /// corrupt a binary that contains no NUL in its first block.
-pub(crate) fn requires_bytes(path: &std::path::Path, head: &[u8]) -> bool {
-	let head = &head[..head.len().min(stencil_editor::SNIFF_LEN)];
+pub(crate) fn requires_bytes(path: &std::path::Path, bytes: &[u8]) -> bool {
+	let head = &bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)];
 	if stencil_filetype::sniff_binary(head) {
 		return true;
 	}
 	let kind = stencil_editor::sniff(path, head);
 	!accepts_text(kind)
-		|| kind == stencil_code::Kind::Model && stencil_editor::binary_model(path, head)
+		|| kind == stencil_code::Kind::Model && stencil_editor::binary_model(path, bytes)
 }

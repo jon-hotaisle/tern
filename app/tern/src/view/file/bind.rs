@@ -536,27 +536,10 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 		let Some(doc) = doc_index.get(&shown.doc).and_then(|&i| docs.get(i)) else {
 			continue;
 		};
-		let mut choice = choices
-			.get_mut(&shown.id)
+		let choice = choices
+			.get(&shown.id)
 			.filter(|(epoch, _)| *epoch == shown.epoch);
-		// A Text request before the first reply may turn out to be ordinary
-		// source. Remember it once the hub supplies text, never for bytes.
-		if let Some((_, as_text)) = choice.as_deref_mut()
-			&& *as_text
-			&& doc.text.is_some()
-			&& doc.load == Load::Ready
-		{
-			let kind = shown_kind(&session.settings, doc.kind);
-			let mode = crate::session::file::source_mode(kind);
-			if kind.modes(true).contains(&mode) {
-				*as_text = false;
-				session.set_file_kind(shown.id, kind);
-				session.set_file_mode(shown.id, mode);
-				session.remember_block_mode(shown.id);
-				continue;
-			}
-		}
-		let kind = if choice.as_deref().is_some_and(|(_, as_text)| *as_text) {
+		let kind = if choice.is_some_and(|(_, as_text)| *as_text) {
 			Kind::Code
 		} else {
 			shown_kind(&session.settings, doc.kind)

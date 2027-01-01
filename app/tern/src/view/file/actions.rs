@@ -139,7 +139,11 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 		FileAction::Show(mode) => super::editor_host::mode(app, id, mode),
 		FileAction::ViewAsText => {
 			if let Some(kind) = app.session.pane(id).and_then(Pane::file).map(|b| b.kind)
-				&& app.files.doc_of_block(id).is_some_and(|d| d.text.is_some())
+				// Record source for a known text type at selection time, not
+				// after a slow read can overwrite a newer choice in another tab.
+				&& app.files.doc_of_block(id).map_or(kind.is_text(), |d| {
+					d.text.is_some() || kind.is_text() && matches!(d.load, Load::Opening | Load::Loading { .. })
+				})
 				&& kind
 					.modes(true)
 					.contains(&crate::session::file::source_mode(kind))
