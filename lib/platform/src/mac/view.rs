@@ -459,7 +459,7 @@ struct Fingers {
 	/// The last three-touch centroid (trackpad points, y down).
 	last:       Option<DVec2>,
 	/// A page owns the trackpad scroll, including the flick's momentum.
-	scrolling:  bool,
+	scrolling:  Option<u64>,
 	/// A coast continues after the contacts leave the trackpad.
 	coasting:   bool,
 	/// This trio already scrolled or dragged, even if the wheel ended first.
@@ -475,7 +475,13 @@ impl Fingers {
 	}
 
 	#[cfg(feature = "webview")]
-	fn page_wheel(&mut self, phase: ScrollPhase, momentum: ScrollPhase, moved: bool) -> bool {
+	fn page_wheel(
+		&mut self,
+		page: u64,
+		phase: ScrollPhase,
+		momentum: ScrollPhase,
+		moved: bool,
+	) -> bool {
 		// The first coasting step may arrive without the fingers' end. A
 		// fast flick can also carry the last motion on the end itself.
 		let step = if matches!(momentum, ScrollPhase::Began | ScrollPhase::Changed)
@@ -485,15 +491,25 @@ impl Fingers {
 		} else {
 			phase
 		};
-		self.coasting = matches!(momentum, ScrollPhase::Began | ScrollPhase::Changed);
-		self.scrolling = match step {
+		if matches!(step, ScrollPhase::Ended | ScrollPhase::Canceled) {
+			self.detach(page);
+			return moved && self.interrupt();
+		}
+		if step == ScrollPhase::Began || (step == ScrollPhase::Changed && moved) {
 			// The first nonzero delta may come after the raw touches lift.
-			ScrollPhase::Began => true,
-			ScrollPhase::Changed => self.scrolling || moved,
-			_ => false,
-		};
-		(self.scrolling || (moved && matches!(step, ScrollPhase::Ended | ScrollPhase::Canceled)))
-			&& self.interrupt()
+			self.scrolling = Some(page);
+			self.coasting = momentum != ScrollPhase::None;
+			return self.interrupt();
+		}
+		false
+	}
+
+	#[cfg(feature = "webview")]
+	fn detach(&mut self, page: u64) {
+		if self.scrolling == Some(page) {
+			self.scrolling = None;
+			self.coasting = false;
+		}
 	}
 
 	fn step(
@@ -506,7 +522,7 @@ impl Fingers {
 		if count != 3 || canceled {
 			let suppressed = std::mem::take(&mut self.suppressed);
 			if !self.coasting && (count < 2 || canceled) {
-				self.scrolling = false;
+				self.scrolling = None;
 			}
 			// Mark the actual lift, even if a page already interrupted the
 			// swipe. AppKit's discrete repeat follows lift, not interruption.
@@ -523,7 +539,7 @@ impl Fingers {
 		if self.suppressed {
 			return None;
 		}
-		if self.scrolling || dragging {
+		if self.scrolling.is_some() || dragging {
 			self.suppressed = true;
 			return self
 				.interrupt()
@@ -3039,7 +3055,7 @@ impl StencilView {
 	/// Unlike a wheel sent to this view, a page wheel never passes through
 	/// the document's swipe arbitration. Observe it without scrolling the host.
 	#[cfg(feature = "webview")]
-	pub(super) fn page_wheel(&self, event: &NSEvent) {
+	pub(super) fn page_wheel(&self, page: u64, event: &NSEvent) {
 		// MayBegin is only a touch landing. Unlike a real Began it has
 		// not yet committed to scrolling instead of a three-finger swipe.
 		if event.phase() == objc2_app_kit::NSEventPhase::MayBegin {
@@ -3049,11 +3065,19 @@ impl StencilView {
 		let moved = event.hasPreciseScrollingDeltas()
 			&& (event.scrollingDeltaX() != 0.0 || event.scrollingDeltaY() != 0.0);
 		let mut fingers = self.ivars().fingers.get();
-		let cancel = fingers.page_wheel(phase, scroll_phase(event.momentumPhase()), moved);
+		let cancel = fingers.page_wheel(page, phase, scroll_phase(event.momentumPhase()), moved);
 		self.ivars().fingers.set(fingers);
 		if cancel {
 			self.cancel_fingers(event);
 		}
+	}
+
+	/// A page leaving the window may never receive its momentum end.
+	#[cfg(feature = "webview")]
+	pub(super) fn page_left(&self, page: u64) {
+		let mut fingers = self.ivars().fingers.get();
+		fingers.detach(page);
+		self.ivars().fingers.set(fingers);
 	}
 
 	fn cancel_fingers(&self, event: &NSEvent) {
@@ -3258,22 +3282,24 @@ mod tests {
 		let touch = |f: &mut Fingers, n, y| f.step(n, false, false, || DVec2::new(0.0, y));
 		// The wheel goes only to the page. The parent still sees a third
 		// contact appear and move well past the tab preview threshold.
-		assert!(!fingers.page_wheel(Began, ScrollPhase::None, true));
+		assert!(!fingers.page_wheel(1, Began, ScrollPhase::None, true));
 		assert_eq!(touch(&mut fingers, 2, 0.0), None);
 		assert_eq!(touch(&mut fingers, 3, 0.0), None);
-		assert!(!fingers.page_wheel(Changed, ScrollPhase::None, true));
+		assert!(!fingers.page_wheel(1, Changed, ScrollPhase::None, true));
 		assert_eq!(touch(&mut fingers, 3, 90.0), None);
-		assert!(!fingers.page_wheel(Ended, ScrollPhase::None, false));
+		assert!(!fingers.page_wheel(1, Ended, ScrollPhase::None, false));
 		assert_eq!(touch(&mut fingers, 3, 150.0), None);
 		assert_eq!(touch(&mut fingers, 0, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
 		// A quick upward flick coasts with no finger phase. Another
 		// contact mustn't pull the tab strip down between wheel events.
-		assert!(!fingers.page_wheel(ScrollPhase::None, Began, true));
+		assert!(!fingers.page_wheel(1, ScrollPhase::None, Began, true));
 		assert_eq!(touch(&mut fingers, 1, 0.0), None);
 		assert_eq!(touch(&mut fingers, 3, 0.0), None);
-		assert!(!fingers.page_wheel(ScrollPhase::None, Changed, true));
+		assert!(!fingers.page_wheel(1, ScrollPhase::None, Changed, true));
 		assert_eq!(touch(&mut fingers, 3, 150.0), None);
-		assert!(!fingers.page_wheel(ScrollPhase::None, Ended, false));
+		fingers.detach(2);
+		assert_eq!(fingers.scrolling, Some(1));
+		fingers.detach(1);
 		assert_eq!(touch(&mut fingers, 3, 200.0), None);
 		assert_eq!(touch(&mut fingers, 0, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
 		// A fresh, intentional three-finger gesture works again.
@@ -3288,10 +3314,10 @@ mod tests {
 		let mut fingers = Fingers::default();
 		let touch = |f: &mut Fingers| f.step(3, false, false, || DVec2::ZERO);
 		assert_eq!(touch(&mut fingers), Some((ScrollPhase::Began, DVec2::ZERO)));
-		assert!(fingers.page_wheel(ScrollPhase::Began, ScrollPhase::None, false));
-		assert!(!fingers.page_wheel(ScrollPhase::Changed, ScrollPhase::None, true));
-		assert!(!fingers.page_wheel(ScrollPhase::Changed, ScrollPhase::None, true));
-		assert!(!fingers.page_wheel(ScrollPhase::Canceled, ScrollPhase::None, false));
+		assert!(fingers.page_wheel(1, ScrollPhase::Began, ScrollPhase::None, false));
+		assert!(!fingers.page_wheel(1, ScrollPhase::Changed, ScrollPhase::None, true));
+		assert!(!fingers.page_wheel(1, ScrollPhase::Changed, ScrollPhase::None, true));
+		assert!(!fingers.page_wheel(1, ScrollPhase::Canceled, ScrollPhase::None, false));
 		assert_eq!(touch(&mut fingers), None);
 		assert_eq!(
 			fingers.step(0, false, false, || unreachable!()),
@@ -3314,7 +3340,7 @@ mod tests {
 				fingers.step(3, false, false, || DVec2::ZERO),
 				Some((ScrollPhase::Began, DVec2::ZERO))
 			);
-			assert!(fingers.page_wheel(phase, ScrollPhase::None, true));
+			assert!(fingers.page_wheel(1, phase, ScrollPhase::None, true));
 			assert_eq!(fingers.step(3, false, false, || DVec2::new(0.0, 130.0)), None);
 			assert_eq!(
 				fingers.step(2, false, false, || unreachable!()),
@@ -3327,12 +3353,12 @@ mod tests {
 				fingers.step(3, false, false, || DVec2::ZERO),
 				Some((ScrollPhase::Began, DVec2::ZERO))
 			);
-			assert!(fingers.page_wheel(ScrollPhase::Began, ScrollPhase::None, false));
+			assert!(fingers.page_wheel(1, ScrollPhase::Began, ScrollPhase::None, false));
 			assert_eq!(
 				fingers.step(0, false, false, || unreachable!()),
 				Some((ScrollPhase::Canceled, DVec2::ZERO))
 			);
-			assert!(!fingers.page_wheel(phase, ScrollPhase::None, true));
+			assert!(!fingers.page_wheel(1, phase, ScrollPhase::None, true));
 		}
 	}
 
