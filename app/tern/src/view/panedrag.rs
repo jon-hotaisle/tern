@@ -377,18 +377,23 @@ pub fn attach_tab(ui: &mut Document, node: NodeId, tab: u64) {
 	ui.on_event(node, EventKind::DragEnter, over);
 	ui.on_event(node, EventKind::DragOver, over);
 	ui.on_event(node, EventKind::DragLeave, move |doc, _| {
-		doc.remove_class(node, "drop");
 		super::defer(doc, move |app| {
+			// The final over and leave can arrive with the same pointer up.
+			if app.ui.contains(node) {
+				app.ui.remove_class(node, "drop");
+			}
 			app.pane_drag.resting.take_if(|(at, _)| *at == tab);
 		});
 	});
 	ui.on_event(node, EventKind::Drop, move |doc, ev| {
-		doc.remove_class(node, "drop");
 		let Some(pane) = payload(ev) else {
 			return;
 		};
 		ev.stop();
 		super::defer(doc, move |app| {
+			if app.ui.contains(node) {
+				app.ui.remove_class(node, "drop");
+			}
 			clear(app);
 			// A refusal (another host) toasts.
 			if let Some(index) = app.session.tab_index(tab)
