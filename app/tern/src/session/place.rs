@@ -188,23 +188,21 @@ pub(crate) fn target_for_head(
 		if has_line || head.is_none() {
 			return TargetKind::File;
 		}
+		// The JSON readers need the original bytes as UTF-8. The prefix
+		// can stop halfway through a code point, but cannot contain a bad one.
+		if matches!(primary, FileType::Jsonl | FileType::Json | FileType::Har)
+			&& head.is_some_and(|h| {
+				stencil_filetype::sniff_binary(h)
+					|| std::str::from_utf8(h).is_err_and(|err| err.error_len().is_some())
+			}) {
+			return TargetKind::File;
+		}
 		// Table uses a different block. Only an existing text table can
 		// opt in or out; binary headers and source links take precedence.
 		return match mode {
 			Some(Mode::Text | Mode::Source | Mode::Outline | Mode::Hex) => TargetKind::File,
 			Some(Mode::Table) if matches!(primary, FileType::Jsonl | FileType::Json) => {
-				// JSON tables read the original bytes as UTF-8. A saved mode
-				// must not route UTF-16 or binary input to that reader.
-				if head.is_some_and(|h| {
-					h.starts_with(b"\xff\xfe")
-						|| h.starts_with(b"\xfe\xff")
-						|| stencil_filetype::sniff_binary(h)
-						|| std::str::from_utf8(h).is_err_and(|err| err.error_len().is_some())
-				}) {
-					TargetKind::File
-				} else {
-					TargetKind::Sqlite
-				}
+				TargetKind::Sqlite
 			},
 			_ if primary != FileType::Jsonl => TargetKind::TextTable,
 			_ if settings.sqlite.configured_name(path) => TargetKind::Sqlite,

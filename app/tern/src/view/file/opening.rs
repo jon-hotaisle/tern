@@ -282,9 +282,9 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 			// A held rope is already decoded. Don't mistake that prefix for
 			// the bytes the UTF-8-only JSON reader will see on disk.
 			let mut route = route;
-			if !std::ptr::eq(text.meta.stored.encoding, stencil_textbuf::encoding::UTF_8)
-				&& (stencil_db::format::JSONL.names(&open.file.path)
-					|| stencil_db::format::JSON_ARRAY.names(&open.file.path))
+			if (text.meta.lossy
+				|| !std::ptr::eq(text.meta.stored.encoding, stencil_textbuf::encoding::UTF_8))
+				&& matches!(T::from_path(&open.file.path), Some(T::Json | T::Jsonl | T::Har))
 			{
 				route.mode = Some(Mode::Source);
 			}

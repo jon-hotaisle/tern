@@ -43,9 +43,14 @@ pub(super) fn offers_table(doc: &super::Doc) -> bool {
 	// JSON tables parse the on-disk UTF-8 bytes, not the editor's decoded
 	// text. A UTF-16 array can look identical in the editor.
 	let text = text.borrow();
-	if !std::ptr::eq(text.meta.stored.encoding, stencil_textbuf::encoding::UTF_8)
-		&& (format.requires_content_check() || stencil_db::format::JSONL.names(&doc.file.path))
-	{
+	if (text.meta.lossy
+		|| !std::ptr::eq(text.meta.stored.encoding, stencil_textbuf::encoding::UTF_8))
+		&& matches!(
+			format.types()[0],
+			stencil_filetype::FileType::Json
+				| stencil_filetype::FileType::Jsonl
+				| stencil_filetype::FileType::Har
+		) {
 		return false;
 	}
 	if !format.requires_content_check() {

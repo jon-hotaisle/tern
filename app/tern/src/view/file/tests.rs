@@ -602,6 +602,26 @@ fn utf16_json_is_editable_but_not_a_utf8_table() {
 }
 
 #[test]
+fn json_tables_cannot_be_selected_for_lossy_text_or_utf16_archives() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	for (name, bytes) in [
+		("events.ndjson", b"\xef\xbb\xbf{\"msg\":\"\xff\"}\n".as_slice()),
+		("recording.har", b"\xff\xfe{\0}\0"),
+	] {
+		let path = dir.path().join(name);
+		std::fs::write(&path, bytes).unwrap();
+		let file = FileRef::local(path.canonicalize().unwrap());
+		let id = open_source(&mut app, Open::new(file.clone(), Where::Tab)).unwrap();
+		loaded_in(&mut app, id);
+		assert!(!record::offers_table(app.files.doc_of_block(id).unwrap()));
+		editor_host::mode(&mut app, id, Mode::Table);
+		assert!(app.session.pane(id).and_then(Pane::file).is_some());
+		assert_eq!(app.session.settings.files.file_mode(&file.path), None);
+	}
+}
+
+#[test]
 fn a_binary_table_named_csv_does_not_set_a_text_preference() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());
