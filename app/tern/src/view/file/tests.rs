@@ -582,6 +582,24 @@ fn an_object_array_can_return_to_table_after_choosing_json_source() {
 }
 
 #[test]
+fn discarding_a_json_array_does_not_open_a_plain_object_as_a_table() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let text = r#"{"id":1}"#;
+	let file = file_in(dir.path(), "object.json", text);
+	app.session.remember_file_mode(&file.path, Mode::Source);
+	let id = open_row(&mut app, &file, Where::Tab);
+	until_text(&mut app, id, text);
+	let h = open_document(&mut app, id, &file, false);
+	replace_document(&mut app, h, r#"[{"id":1}]"#);
+	assert!(record::offers_table(app.files.doc_of_block(id).unwrap()));
+	close::answer(&mut app, Ask::Table(id), &DialogResult::Message { button: 1, checked: false });
+	until(&mut app, "saved header", |app| app.files.fetches.is_empty());
+	until_text(&mut app, id, text);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Source));
+}
+
+#[test]
 fn a_provisional_json_choice_does_not_override_a_database_header() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());
@@ -646,9 +664,11 @@ fn a_misnamed_preview_cannot_displace_a_valid_pending_choice_or_a_settings_chang
 	let id = open_row(&mut app, &file, Where::Tab);
 	editor_host::mode(&mut app, id, Mode::Source);
 	let other = FileRef::local(dir.path().join("other.md"));
+	app.session
+		.preview_choice(&other, Kind::Markdown, Mode::Rendered, Some(false));
 	let pending = app
 		.session
-		.preview_choice(&other, Kind::Markdown, Mode::Rendered, false)
+		.preview_choice(&other, Kind::Markdown, Mode::Rendered, None)
 		.unwrap();
 	app.session
 		.settle_file_mode(&other.path, Kind::Image, pending, false);
@@ -657,7 +677,7 @@ fn a_misnamed_preview_cannot_displace_a_valid_pending_choice_or_a_settings_chang
 
 	let pending = app
 		.session
-		.preview_choice(&other, Kind::Markdown, Mode::Rendered, false)
+		.preview_choice(&other, Kind::Markdown, Mode::Rendered, None)
 		.unwrap();
 	app.session
 		.settings

@@ -114,34 +114,30 @@ impl RetainedComponent for PreviewShell {
 pub struct EmbeddedPreview {
 	/// Container `.ex-pv-host` reparented into whichever slot currently hosts
 	/// the live preview.
-	pub host:   NodeId,
+	pub host:      NodeId,
 	/// The mounted `FileHandle` (created lazily on first file preview).
-	pub view:   Option<FileHandle>,
+	pub view:      Option<FileHandle>,
 	/// Read-only document for text-based previews, shared with [`FileHandle`].
-	pub doc:    Rc<RefCell<Option<Document>>>,
+	pub doc:       Rc<RefCell<Option<Document>>>,
 	/// Window waker handed to background decode/parse workers.
-	waker:      stencil_thread::Wake,
+	waker:         stencil_thread::Wake,
 	/// The file currently shown (`None` when showing a folder or empty state).
-	pub target: Option<FileRef>,
+	pub target:    Option<FileRef>,
 	/// A streamed remote audio/video file for the native player.
-	copy:       Option<file::LocalCopy>,
+	copy:          Option<file::LocalCopy>,
 	/// An explicit choice takes precedence over a newly detected default.
-	mode:       Option<Mode>,
-	choice:     Option<crate::session::file::ModeChoice>,
+	mode:          Option<Mode>,
+	choice:        Option<crate::session::file::ModeChoice>,
 	/// Detected `stencil_code::Kind`.
-	pub kind:   Kind,
-	/// The file's size in bytes, once read (its card's).
-	size:       Option<u64>,
-	/// When it last changed, for a kind shown as its card.
-	changed:    Option<String>,
+	pub kind:      Kind,
 	/// Sequence number guarding async fetches.
-	seq:        u64,
-	/// Whether loading has finished.
-	pub loaded: bool,
+	seq:           u64,
+	/// None during the read, then whether it succeeded.
+	pub succeeded: Option<bool>,
 	/// Off-thread decode job.
-	ready:      Option<work::Handle<Ready>>,
+	ready:         Option<work::Handle<Ready>>,
 	/// Off-thread Markdown parse job.
-	reading:    Option<Reading>,
+	reading:       Option<Reading>,
 }
 
 impl EmbeddedPreview {
@@ -196,7 +192,7 @@ impl EmbeddedPreview {
 			size: None,
 			changed: None,
 			seq: 0,
-			loaded: true,
+			succeeded: None,
 			ready: None,
 			reading: None,
 		}
@@ -218,7 +214,7 @@ impl EmbeddedPreview {
 		self.ready = None;
 		self.reading = None;
 		*self.doc.borrow_mut() = None;
-		self.loaded = true;
+		self.succeeded = None;
 		if let Some(handle) = self.view {
 			handle.with_view(ui, |ui, fv| fv.reset(ui));
 		}
@@ -283,7 +279,7 @@ fn load(
 		*pv.doc.borrow_mut() = None;
 		pv.ready = None;
 		pv.reading = None;
-		pv.loaded = false;
+		pv.succeeded = None;
 		if let Some(handle) = pv.view {
 			handle.with_view(ui, |ui, fv| {
 				fv.restart(ui, kind, mode, rendered);
@@ -354,7 +350,9 @@ pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode, remember: bool) {
 			&& let Some(file) = &pv.target
 			&& !file.is_note()
 		{
-			pv.choice = app.session.preview_choice(file, pv.kind, mode, pv.loaded);
+			pv.choice = app
+				.session
+				.preview_choice(file, pv.kind, mode, pv.succeeded);
 			if pv.kind == Kind::Model
 				&& pv
 					.doc
@@ -648,7 +646,8 @@ fn preview_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>
 		return;
 	};
 	let pv = &mut view.preview;
-	pv.loaded = !matches!(load, Load::Opening | Load::Loading { .. });
+	pv.succeeded =
+		(!matches!(load, Load::Opening | Load::Loading { .. })).then_some(load == Load::Ready);
 	if let (Some(handle), Some(target)) = (pv.view, &pv.target) {
 		if load == Load::Ready
 			&& let Some(choice) = pv.choice.take()

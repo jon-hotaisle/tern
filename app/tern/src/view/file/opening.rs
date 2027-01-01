@@ -476,19 +476,20 @@ pub(in crate::view) fn show_source(app: &mut Tern, id: u64) {
 			return;
 		}
 		let tabs = app.session.pane(id).and_then(Pane::tabs);
-		if tabs.is_some_and(|tabs| tabs.len() > 1) {
+		let source = if tabs.is_some_and(|tabs| tabs.len() > 1) {
 			app.session.focus(id);
-			if open_source(app, Open::new(file, Where::Beside)).is_none() {
+			let Some(source) = open_source(app, Open::new(file, Where::Beside)) else {
 				return;
-			}
+			};
+			source
 		} else {
 			app.files.note_recent(&file);
 			app.session.show_page_source(id, file);
 			bind::choose_mode(app, id, false);
 			app.render();
-		}
-		app.session
-			.settle_file_mode(&page.path, Kind::Code, choice, true);
+			id
+		};
+		bind::settle_mode(app, source, choice);
 	});
 }
 

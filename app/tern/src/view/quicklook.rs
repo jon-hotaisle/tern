@@ -136,38 +136,34 @@ impl Target {
 /// The open card.
 struct Pop {
 	/// Which peek (see [`QuickLook::seq`]).
-	n:       u64,
+	n:         u64,
 	/// `.pop.tn-ql`.
-	root:    NodeId,
+	root:      NodeId,
 	/// Registration of an interactive card in the overlay stack.
-	layer:   Option<stencil_kit::AttachedPopover>,
+	layer:     Option<stencil_kit::AttachedPopover>,
 	/// The block peeked from (`None`: a Files pane row's card).
-	owner:   Option<u64>,
+	owner:     Option<u64>,
 	/// A Files pane row's card's own state.
-	row:     Option<Row>,
+	row:       Option<Row>,
 	/// What it shows.
-	target:  Target,
+	target:    Target,
 	/// The file view and the read-only source it shares with its child editors.
-	preview: Option<Preview>,
+	preview:   Option<Preview>,
 	/// The page's view.
-	web:     Option<Browser>,
+	web:       Option<Browser>,
 	/// The file's kind (settled by its bytes).
-	kind:    Kind,
-	/// The file's size in bytes, once read (its card's).
-	size:    Option<u64>,
-	/// When it last changed, for a kind shown as its card.
-	changed: Option<String>,
-	/// The file loaded or failed.
-	loaded:  bool,
-	choice:  Option<crate::session::file::ModeChoice>,
+	kind:      Kind,
+	/// None during the read, then whether it succeeded.
+	succeeded: Option<bool>,
+	choice:    Option<crate::session::file::ModeChoice>,
 	/// The bytes read for it being made ready off the UI thread
 	/// ([`present_preview`]); dropping it calls the work off.
-	ready:   Option<work::Handle<Ready>>,
+	ready:     Option<work::Handle<Ready>>,
 	/// Its Markdown text being parsed off the UI thread before it shows
 	/// rendered ([`show_text`]).
-	reading: Option<Reading>,
+	reading:   Option<Reading>,
 	/// Keeps a streamed remote audio/video file alive for its player.
-	copy:    Option<file::LocalCopy>,
+	copy:      Option<file::LocalCopy>,
 }
 
 /// The mounted editor and its stable source, kept together across hover rows.
@@ -539,9 +535,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		preview: None,
 		web: None,
 		kind,
-		size: None,
-		changed: None,
-		loaded: false,
+		succeeded: None,
 		choice: None,
 		ready: None,
 		reading: None,
@@ -610,7 +604,9 @@ fn mount_view(app: &mut Tern, body: NodeId, kind: Kind, mode: Mode) -> Preview {
 						&& !file.is_note()
 						&& pop.kind.modes(true).contains(&mode)
 					{
-						pop.choice = app.session.preview_choice(file, pop.kind, mode, pop.loaded);
+						pop.choice = app
+							.session
+							.preview_choice(file, pop.kind, mode, pop.succeeded);
 						if pop.kind == Kind::Model
 							&& let Some(preview) = &pop.preview
 							&& preview
@@ -854,9 +850,7 @@ fn show_row(
 		preview: Some(preview),
 		web: None,
 		kind,
-		size: None,
-		changed: None,
-		loaded: false,
+		succeeded: None,
 		choice: None,
 		ready: None,
 		reading: None,
@@ -1332,7 +1326,8 @@ fn preview_status(app: &mut Tern, load: Load, note: Option<String>, has_text: bo
 	let Some(pop) = quicklook.pop.as_mut() else {
 		return;
 	};
-	pop.loaded = !matches!(load, Load::Opening | Load::Loading { .. });
+	pop.succeeded =
+		(!matches!(load, Load::Opening | Load::Loading { .. })).then_some(load == Load::Ready);
 	if let (Some(preview), Target::File(file, ..)) = (&pop.preview, &pop.target) {
 		if load == Load::Ready
 			&& let Some(choice) = pop.choice.take()
@@ -1592,7 +1587,7 @@ pub fn settled(app: &Tern) -> bool {
 	};
 	let ui = &app.ui;
 	let text = preview.doc.borrow();
-	pop.loaded
+	pop.succeeded.is_some()
 		&& ui.state::<Reveal>(preview.handle.root()).is_none()
 		&& pop.row.as_ref().is_none_or(|row| row.git)
 		&& preview.handle.view(ui).is_some_and(|view| {
@@ -1721,7 +1716,7 @@ mod tests {
 		app.session.remember_file_mode(&file.path, Mode::Hex);
 		let pending = app
 			.session
-			.preview_choice(&file, Kind::Markdown, Mode::Source, false)
+			.preview_choice(&file, Kind::Markdown, Mode::Source, None)
 			.unwrap();
 		app.session
 			.settle_file_mode(&file.path, Kind::Vector, pending, true);

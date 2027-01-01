@@ -596,6 +596,13 @@ pub(super) fn remember_mode(app: &mut Tern, id: u64, mode: Mode) {
 	}
 	let choice =
 		crate::session::file::ModeChoice::new(&app.session.settings.files, &block.file.path, mode);
+	settle_mode(app, id, choice);
+}
+
+pub(super) fn settle_mode(app: &mut Tern, id: u64, choice: crate::session::file::ModeChoice) {
+	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
+		return;
+	};
 	if let Some(doc) = app
 		.files
 		.doc_of_block(id)

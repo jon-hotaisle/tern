@@ -862,7 +862,7 @@ impl FileSettings {
 
 /// Captured when the user clicks, before a content probe can establish
 /// that the choice belongs to this format. Settings may change meanwhile.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ModeChoice {
 	mode:     Mode,
 	order:    u64,
@@ -1302,10 +1302,13 @@ impl Session {
 		file: &FileRef,
 		kind: Kind,
 		mode: Mode,
-		loaded: bool,
+		succeeded: Option<bool>,
 	) -> Option<ModeChoice> {
+		if succeeded == Some(false) {
+			return None;
+		}
 		let choice = ModeChoice::new(&self.settings.files, &file.path, mode);
-		if loaded {
+		if succeeded.is_some() {
 			// A loaded preview only offers modes supported by its contents.
 			self.settle_file_mode(&file.path, kind, choice, true);
 			None

@@ -904,7 +904,7 @@ enum Leave {
 	/// It closes.
 	Close,
 	/// Its file's table takes its place ([`show_table`]).
-	Table,
+	Table(crate::session::file::ModeChoice),
 	/// Its file is staged as resolved and the page goes
 	/// ([`disk::staged`]).
 	Stage,
