@@ -43,7 +43,7 @@ pub(crate) const fn accepts_text(kind: stencil_code::Kind) -> bool {
 
 /// A binary point cloud need not contain a NUL. Check the declarations
 /// before a text decoder can rewrite the bytes making up its coordinates.
-pub(crate) fn binary_model(bytes: &[u8]) -> bool {
+pub(crate) fn binary_model(path: &std::path::Path, bytes: &[u8]) -> bool {
 	let head = &bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)];
 	let ply = head.starts_with(b"ply\n") || head.starts_with(b"ply\r\n");
 	for line in head.split(|&b| b == b'\n') {
@@ -53,15 +53,22 @@ pub(crate) fn binary_model(bytes: &[u8]) -> bool {
 		match words.next() {
 			Some(b"format") if ply => return words.next() != Some(b"ascii"),
 			Some(key) if key.eq_ignore_ascii_case(b"DATA") => {
-				return words.next().is_some_and(|v| {
-					v.eq_ignore_ascii_case(b"binary") || v.eq_ignore_ascii_case(b"binary_compressed")
-				});
+				return !words
+					.next()
+					.is_some_and(|v| v.eq_ignore_ascii_case(b"ascii"));
 			},
 			_ => {},
 		}
 	}
-	// A partial PLY header is not proof of ASCII data.
-	ply || head.starts_with(b"\x1f\x8b") || head.starts_with(b"PK\x03\x04")
+	// A partial point-cloud header is not proof of ASCII data.
+	ply || head.starts_with(b"# .PCD")
+		|| head.starts_with(b"VERSION ")
+		|| head.starts_with(b"FIELDS ")
+		|| path
+			.extension()
+			.is_some_and(|ext| ext.as_encoded_bytes().eq_ignore_ascii_case(b"pcd"))
+		|| head.starts_with(b"\x1f\x8b")
+		|| head.starts_with(b"PK\x03\x04")
 }
 
 /// Decide on the raw prefix, before a text decoder can change a signature or
@@ -72,5 +79,5 @@ pub(crate) fn requires_bytes(path: &std::path::Path, head: &[u8]) -> bool {
 		return true;
 	}
 	let kind = stencil_editor::sniff(path, head);
-	!accepts_text(kind) || kind == stencil_code::Kind::Model && binary_model(head)
+	!accepts_text(kind) || kind == stencil_code::Kind::Model && binary_model(path, head)
 }

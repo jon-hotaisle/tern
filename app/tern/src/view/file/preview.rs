@@ -14,14 +14,7 @@ pub(in crate::view) fn preview_text(
 	cut: bool,
 ) -> Option<stencil_textbuf::encoding::Decoded> {
 	use stencil_textbuf::encoding;
-	if matches!(kind, Kind::Model | Kind::Markup) {
-		if stencil_filetype::sniff_binary(bytes)
-			|| kind == Kind::Model
-				&& (crate::files::binary_model(bytes) || std::str::from_utf8(bytes).is_err())
-		{
-			return None;
-		}
-	} else if !kind.is_text() {
+	if !kind.is_text() || kind == Kind::Markup && stencil_filetype::sniff_binary(bytes) {
 		return None;
 	}
 	let end = if !cut {
@@ -70,14 +63,34 @@ pub(in crate::view) enum PreviewData {
 	Bytes(Vec<u8>),
 }
 
-/// What [`preview_file`] found.
-pub(in crate::view) struct Previewed {
-	pub kind:     Kind,
-	/// The whole file's size in bytes.
-	pub size:     u64,
-	/// When it last changed, for the kinds a metadata card can show.
-	pub modified: Option<String>,
-	pub data:     PreviewData,
+/// The ordinary model renderer consumes original bytes. Only read a
+/// bounded text preview when the user asked for source and the header
+/// permits it. Media players instead take a path, so Hex needs a byte read.
+fn preview_kind(kind: Kind, path: &std::path::Path, head: &[u8], mode: Option<Mode>) -> Kind {
+	match (kind, mode) {
+		(Kind::Model, Some(Mode::Text | Mode::Source))
+			if !stencil_filetype::sniff_binary(head) && !crate::files::binary_model(path, head) =>
+		{
+			Kind::Code
+		},
+		(Kind::Audio | Kind::Video | Kind::External, Some(Mode::Hex)) => Kind::Hex,
+		_ => kind,
+	}
+}
+
+#[test]
+fn source_requires_a_text_model_header() {
+	use std::path::Path;
+	let path = Path::new("cloud.pcd");
+	let source = Some(Mode::Text);
+	let ascii = b"# .PCD v0.7\nFIELDS x y z\nDATA ascii\n1 2 3";
+	assert_eq!(preview_kind(Kind::Model, path, ascii, source), Kind::Code);
+	assert_eq!(preview_kind(Kind::Model, path, ascii, None), Kind::Model);
+	let pcd = b"# .PCD v0.7\nFIELDS x y z\nDATA binary\n\xcd\xcc\xcc=";
+	assert_eq!(preview_kind(Kind::Model, path, pcd, source), Kind::Model);
+	assert_eq!(preview_kind(Kind::Model, path, &pcd[..20], source), Kind::Model);
+	let ply = b"ply\ncomment point\nformat  binary_little_endian 1.0\nend_header\n\xcd\xcc\xcc=";
+	assert_eq!(preview_kind(Kind::Model, Path::new("a.ply"), ply, source), Kind::Model);
 }
 
 /// Inspects the head before choosing a renderer or a read limit. `begin` can
@@ -99,15 +112,8 @@ pub(in crate::view) fn preview_file(
 			Err(err) => return finish(app, Err(failure(&err))),
 		};
 		let kind = stencil_editor::sniff(&file.path, &head);
-		// A player gets a path or stream, neither of which can feed Hex.
-		// Use the bounded binary preview instead of copying the whole movie.
-		let kind = if matches!(kind, Kind::Audio | Kind::Video | Kind::External)
-			&& app.session.settings.files.file_mode(&file.path) == Some(Mode::Hex)
-		{
-			Kind::Hex
-		} else {
-			kind
-		};
+		let kind =
+			preview_kind(kind, &file.path, &head, app.session.settings.files.file_mode(&file.path));
 		if !begin(app, kind, size) {
 			return;
 		}
