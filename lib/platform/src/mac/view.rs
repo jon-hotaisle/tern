@@ -466,6 +466,8 @@ struct Fingers {
 	suppressed: bool,
 	/// Travel while suppressed, to recognize a discrete repeat on lift.
 	travel:     DVec2,
+	/// Hit at landing: opening a preview can hide the page before lift.
+	over_page:  bool,
 	/// The page's wheel can follow the raw lift in the same input batch.
 	lift:       Option<Lift>,
 	/// A page-owned lift can be repeated as a swipe even with no travel.
@@ -487,7 +489,7 @@ impl Fingers {
 	/// A suppressed trio has already lost arbitration, even if the device
 	/// sampled no travel between landing and lifting.
 	fn record_lift(&mut self, phase: ScrollPhase, at: f64, pos: Vec2) -> bool {
-		if phase == ScrollPhase::Ended {
+		if phase == ScrollPhase::Ended && self.over_page {
 			self.lift = Some(Lift { at, pos, discrete: None });
 			return true;
 		}
@@ -906,6 +908,16 @@ define_class!(
 		#[unsafe(method(scrollWheel:))]
 		fn scroll_wheel(&self, event: &NSEvent) {
 			let (dx, dy, precise) = scroll_delta(event);
+			// A preview can move the page out from under the last wheel.
+			// Don't let the delayed lift commit after that interruption.
+			let mut fingers = self.ivars().fingers.get();
+			if precise && fingers.lift.is_some()
+				&& (dx != 0.0 || dy != 0.0 || scroll_phase(event.phase()) == ScrollPhase::Began)
+				&& fingers.interrupt()
+			{
+				self.ivars().fingers.set(fingers);
+				self.cancel_fingers(event);
+			}
 			let scroll = Event::Scroll {
 				pos: self.event_pos(event),
 				dx,
@@ -3132,10 +3144,10 @@ impl StencilView {
 		};
 		let pos = self.event_pos(event);
 		let at = event.timestamp();
-		if (phase == ScrollPhase::Canceled
-			|| phase == ScrollPhase::Ended && self.under_web_view(event.locationInWindow()))
-			&& fingers.record_lift(phase, at, pos)
-		{
+		if phase == ScrollPhase::Began {
+			fingers.over_page = self.under_web_view(event.locationInWindow());
+		}
+		if fingers.record_lift(phase, at, pos) {
 			iv.fingers.set(fingers);
 			let view = MainThreadBound::new(Weak::from(self), self.mtm());
 			let when = DispatchTime::try_from(LIFT_GRACE).unwrap_or(DispatchTime::NOW);
@@ -3480,6 +3492,7 @@ mod tests {
 		for wheel in [Began, Changed, Ended] {
 			let mut fingers = Fingers::default();
 			let swipe = |f: &mut Fingers, at| {
+				f.over_page = true;
 				assert_eq!(f.step(3, false, false, || DVec2::ZERO), Some((Began, DVec2::ZERO)));
 				let travel = DVec2::new(0.0, 130.0);
 				assert_eq!(f.step(3, false, false, || travel), Some((Changed, travel)));
