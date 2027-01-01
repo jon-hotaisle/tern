@@ -338,8 +338,8 @@ impl Surface {
 	/// The current opening of this surface within its screen. An adoption
 	/// preserves the anchor key and document but replaces the input recipient.
 	#[must_use]
-	pub const fn adoptions(&self) -> u64 {
-		self.adoptions
+	pub const fn listener_key(&self) -> (SurfaceId, u64) {
+		(self.key, self.adoptions)
 	}
 
 	/// The program's id (`sf` of its frames).

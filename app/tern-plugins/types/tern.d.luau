@@ -3609,6 +3609,10 @@ declare tern: {
 		list: () -> { PaneInfo },
 	},
 
+	--- Host only: signal this plugin's `host_wake` handlers in currently attached local windows.
+	--- Best effort, no payload or replay. Use `cx.hosts:send("local", ...)` to read current state.
+	wake_windows: () -> (),
+
 	--- Subscribes `fn` to lifecycle event `name`; annotate its parameters with the payload types.
 	--- Both: `unload(cx)` before a reload replaces the plugin or it is turned off (stop the processes it supervises),
 	--- and `process_exit(ev: ProcessExitEvent, cx)`.
@@ -3617,7 +3621,7 @@ declare tern: {
 	--- `command_finished`, `cwd`, `title`, `pane_exited`, `widget_action` (WidgetActionEvent), and
 	--- `message(ev: HostMessage, cx: EffectCx) -> any` (a window half's `cx.hosts:send`; a non-nil return answers it).
 	--- Both deliver `locale(ev: LocaleEvent)` when their locale changes; window handlers also receive `cx`.
-	--- Window: `window_start(cx: WindowCx)` and `(ev, cx: WindowCx)`
+	--- Window: `window_start(cx: WindowCx)`, `host_wake(cx: WindowCx)` and `(ev, cx: WindowCx)`
 	--- for `focus`, `pane_created`, `pane_closed` (PaneLifecycleEvent), `pane_exited` (PaneExitedEvent),
 	--- `pane_alert_changed` (PaneAlertChangedEvent),
 	--- `tab_created`, `tab_closed` (TabEvent), `command_started`, `command_finished`, `cwd`,
@@ -3636,7 +3640,7 @@ declare tern: {
 	--- request is queued.
 	on: ((name: "locale", fn: (ev: LocaleEvent, cx: WindowCx) -> ()) -> ())
 		& ((name: "locale", fn: (ev: LocaleEvent) -> ()) -> ())
-		& ((name: "window_start" | "unload", fn: (cx: WindowCx) -> ()) -> ())
+		& ((name: "window_start" | "host_wake" | "unload", fn: (cx: WindowCx) -> ()) -> ())
 		& ((name: "unload", fn: (cx: EffectCx) -> ()) -> ())
 		& ((name: "process_exit", fn: (ev: ProcessExitEvent, cx: WindowCx) -> ()) -> ())
 		& ((name: "process_exit", fn: (ev: ProcessExitEvent, cx: EffectCx) -> ()) -> ())

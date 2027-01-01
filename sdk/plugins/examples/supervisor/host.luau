@@ -37,10 +37,10 @@ local function complete(id: number)
 	return { error = "No open priority with that id." }
 end
 
--- inspect lists clients. Ask each window for its own agent list so its
--- opt-outs and live chat identities apply. Never forward another window's text.
-local function query(command: string, key: string, done: (any) -> ())
-	local ok = pcall(tern.process.run, { "tern", command, "--json", "--window", key }, {
+-- Ask each window to filter its own chats before replying. Never fall back
+-- to a full agent list: that would carry chat text across the daemon relay.
+local function query(argv: { string }, done: (any) -> ())
+	local ok = pcall(tern.process.run, argv, {
 		timeout_ms = 3000,
 	}, function(result: ProcessResult)
 		local parsed, data = pcall(tern.json.decode, result.stdout)
@@ -53,31 +53,23 @@ local function brief(ev: HostMessage): any
 	local report: any = { priorities = priorities().items, github = reviews.brief(), other = tern.json.array() }
 	local here = ev.window
 	if not here then return report end -- In-process host; no separate daemon.
-	query("inspect", here, function(localView)
-		if not localView or not localView.clients then
+	query({ "tern", "inspect", "--windows", "--json", "--window", here }, function(windows)
+		if not windows then
 			report.scope_error = "Could not list other windows."
 			ev:reply(report)
 			return
 		end
-		local windows: { [string]: boolean } = {}
-		local remaining = 0
-		for _, client in localView.clients do
-			local key = client.window
-			if client.kind == "window" and key and key ~= here and not windows[key] then
-				windows[key] = true
-				remaining += 1
-			end
-		end
+		local own = table.find(windows, here)
+		if own then table.remove(windows, own) end
+		local remaining = #windows
 		if remaining == 0 then ev:reply(report) end
-		for key in windows do
-			query("agents", key, function(rows)
+		for _, key in windows do
+			query({ "tern", "agents", "--summary", "--json", "--window", key }, function(rows)
 				if rows then
 					for _, p in rows do
-						if p.omp_target and p.state ~= "exited" then
-							table.insert(report.other, {
-								window = key, host = p.host, pane = p.pane, cwd = p.cwd, state = p.state,
-							})
-						end
+						table.insert(report.other, {
+							window = key, host = p.host, pane = p.pane, cwd = p.cwd, state = p.state,
+						})
 					end
 				else
 					report.scope_error = "Could not inspect all other windows."
@@ -104,6 +96,7 @@ tern.on("message", function(ev: HostMessage, _cx: EffectCx): any
 		return { enabled = msg.enabled }
 	end
 	if msg.op == "alerts" then return reviews.alerts() end
+	if msg.op == "validate" then return reviews.validate(msg.notice, msg.toast) end
 	if msg.op == "delivered" then return reviews.delivered(msg.token, msg.posted) end
 	return { error = "Invalid supervisor request." }
 end)

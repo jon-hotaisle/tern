@@ -40,6 +40,8 @@ type Watch = {
 }
 
 local timer: TimerHandle? = nil
+local retry: TimerHandle? = nil
+local retryToken: number? = nil
 
 -- The daemon normally owns this state. Daemon-free windows have separate
 -- workers, so neither a timer nor a delayed callback may rely on a VM copy.
@@ -126,6 +128,38 @@ local function snapshot(viewer: any, previous: Watch): Watch
 	return nextWatch
 end
 
+local function pending(w: Watch): boolean
+	return not w.poll and (w.reportFailure == true or (not w.problem and next(w.pending) ~= nil))
+end
+
+local function cancelRetry()
+	if retry then retry:cancel() end
+	retry, retryToken = nil, nil
+end
+
+-- Don't consume a notice just to signal it: there may be no windows.
+-- Only an actual claim needs a deadline. A replacement worker can resume
+-- that deadline from storage if the original worker or window closed.
+local function offer(w: Watch)
+	if not pending(w) then return end
+	local lease = w.lease
+	local now = os.time()
+	if not lease or lease.expires <= now then
+		tern.wake_windows()
+		return
+	end
+	if retryToken == lease.token then return end
+	cancelRetry()
+	local token = lease.token
+	retryToken = token
+	retry = tern.timer((lease.expires - now) * 1000, function()
+		if retryToken ~= token then return end
+		retry, retryToken = nil, nil
+		local latest = currentWatch()
+		if latest and latest.lease and latest.lease.token == token then offer(latest) end
+	end)
+end
+
 local function poll()
 	-- A daemon-free window may have enabled the watch since our last
 	-- check and closed. Every host can take over once the poll is due.
@@ -140,6 +174,7 @@ local function poll()
 		local due = math.max(w.due, if w.lease then w.lease.expires else 0, if w.toast then w.toast.expires else 0)
 		if due > now then
 			delay = due - now
+			offer(w)
 			return nil
 		end
 		local token = math.random(1, 2147483647)
@@ -165,14 +200,13 @@ local function poll()
 		local ok, response = pcall(tern.json.decode, if result then result.stdout else "")
 		if result and result.status == 0 and ok and type(response) == "table"
 			and not response.errors and response.data and response.data.viewer then
-			save(snapshot(response.data.viewer, latest))
-			return
-		end
-		if not latest.problem then
+			latest = snapshot(response.data.viewer, latest)
+		elseif not latest.problem then
 			latest.problem = "GitHub unavailable. Check gh auth status. Last successful results may be stale."
 			latest.reportFailure = true
 		end
 		save(latest)
+		offer(latest)
 	end
 	local function finish(result: ProcessResult?)
 		tern.kv.locked(function() apply(result) end)
@@ -186,7 +220,11 @@ end
 function M.enable(enabled: boolean)
 	tern.kv.locked(function()
 		if not enabled then
+			local w = currentWatch()
 			save(nil)
+			cancelRetry()
+			-- Retire validations already on the way to a desktop.
+			if w and (w.lease or w.toast) then tern.wake_windows() end
 		elseif not currentWatch() then
 			save({ due = 0, pulls = tern.json.array(), seen = tern.json.array(), pending = {} })
 		end
@@ -205,38 +243,56 @@ function M.brief(): any
 end
 
 -- Keep pending alerts until a desktop confirms delivery. If it closes
--- before answering, another window can take over on the next tick.
-local function claim(): any
+-- before answering, another window can take over when the lease expires.
+local function claim(): number?
 	local w = currentWatch()
+	if not w or not pending(w) then return nil end
 	local now = os.time()
-	if not w or w.poll or (w.lease and now < w.lease.expires) then return {} end
+	if w.lease and now < w.lease.expires then
+		offer(w)
+		return nil
+	end
 	local title, body
 	if w.reportFailure then
 		title, body = "PR monitoring unavailable", w.problem
-	elseif not w.problem and next(w.pending) then
+	else
 		local reasons = {}
 		for reason in w.pending do table.insert(reasons, reason) end
 		table.sort(reasons)
 		title = "Pull requests need attention"
 		body = reasons[1] .. (if #reasons > 1 then ` and {#reasons - 1} more` else "")
-	else
-		return {}
 	end
-	w.lease = { token = math.random(1, 2147483647), expires = now + 30, title = title, body = body }
+	local token = math.random(1, 2147483647)
+	w.lease = { token = token, expires = now + 30, title = title, body = body }
 	save(w)
-	return w.lease
+	offer(w)
+	return token
 end
 
 function M.alerts(): any
 	local w = currentWatch()
 	if not w then return {} end
 	local result: any = {}
-	if w.toast and os.time() < w.toast.expires then result.toast = w.toast end
-	if w.reportFailure or (not w.problem and next(w.pending)) then
-		local notice = tern.kv.locked(claim)
-		if notice.token then result.notice = notice end
+	local now = os.time()
+	if w.toast and now < w.toast.expires then result.toast = w.toast.token end
+	if w.lease and now < w.lease.expires then
+		offer(w)
+	elseif pending(w) then
+		result.notice = tern.kv.locked(claim)
 	end
 	return result
+end
+
+-- Keep the disk read off the UI thread. A stop or a newer lease may
+-- have won while the original claim was in transit.
+function M.validate(notice: number?, toast: number?): any
+	local w = currentWatch()
+	if not w then return {} end
+	local now = os.time()
+	return {
+		notice = if w.lease and w.lease.token == notice and now < w.lease.expires then w.lease else nil,
+		toast = if w.toast and w.toast.token == toast and now < w.toast.expires then w.toast else nil,
+	}
 end
 
 local function delivered(token: number, posted: boolean): any
@@ -262,6 +318,8 @@ local function delivered(token: number, posted: boolean): any
 		w.toast = notice
 	end
 	save(w)
+	cancelRetry()
+	if not posted then tern.wake_windows() end
 	return {}
 end
 

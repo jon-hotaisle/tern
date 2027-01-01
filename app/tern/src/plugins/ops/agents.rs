@@ -236,10 +236,11 @@ impl QueuedPrompt {
 	}
 }
 
-/// A running surface is unique within a terminal instance. Across wake, only
-/// a matching session report can establish which new surface owns the prompt.
+/// A listener is unique within a terminal instance, even when another
+/// program adopts a kept surface. Across wake, only a matching session
+/// report can establish which new surface owns the prompt.
 struct ChatTarget {
-	surface: Option<(u64, SurfaceId)>,
+	surface: Option<(u64, (SurfaceId, u64))>,
 	session: Option<SessionHandle>,
 }
 
@@ -265,7 +266,7 @@ impl ChatTarget {
 			.live()
 			.filter(|s| is_chat(pane, screen, s))?;
 		Some(Self {
-			surface: Some((pane.terminal_instance(), surface.key())),
+			surface: Some((pane.terminal_instance(), surface.listener_key())),
 			session: pane.wake_target(),
 		})
 	}
@@ -279,11 +280,15 @@ impl ChatTarget {
 		live: Option<&Surface>,
 	) -> Result<bool, DeliveryError> {
 		let instance = pane.terminal_instance();
-		if let Some((_, key)) = self.surface.filter(|(bound, _)| *bound == instance) {
-			if screen.surfaces().get(key).is_none_or(|s| !s.listens()) {
+		if let Some((_, listener)) = self.surface.filter(|(bound, _)| *bound == instance) {
+			if screen
+				.surfaces()
+				.get(listener.0)
+				.is_none_or(|s| !s.listens() || s.listener_key() != listener)
+			{
 				return Err(DeliveryError::ChatGone);
 			}
-			if !live.is_some_and(|s| s.key() == key) {
+			if !live.is_some_and(|s| s.listener_key() == listener) {
 				return Ok(false);
 			}
 		} else if self.session.is_none() {
@@ -311,7 +316,7 @@ impl ChatTarget {
 				return Err(DeliveryError::ChatGone);
 			}
 		}
-		self.surface = Some((instance, surface.key()));
+		self.surface = Some((instance, surface.listener_key()));
 		Ok(true)
 	}
 }

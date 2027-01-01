@@ -1133,11 +1133,13 @@ tern.on: (name: string, fn: (...any) -> ...any) -> ()
 ```
 
 Subscribes `fn` to window event `name`. The handler receives the payload and
-a fresh `cx`, except `window_start`, which receives only `cx`.
+a fresh `cx`, except `window_start`, `host_wake` and `unload`, which receive
+only `cx`.
 
 | Event | Handler |
 | --- | --- |
 | `window_start` | `(cx)` |
+| `host_wake` | `(cx)`: this plugin's local host half called [`tern.wake_windows()`](api-host.md#ternwake_windows) |
 | `focus` | `({pane, tab}, cx)` |
 | `pane_created`, `pane_closed` | `({pane}, cx)` |
 | `pane_exited` | `({pane, status}, cx)`: a pane's program exited, even if the pane stays open |

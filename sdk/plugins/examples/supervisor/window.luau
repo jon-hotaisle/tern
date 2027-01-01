@@ -120,8 +120,8 @@ tern.command({
 -- mobile push and muted tabs. Only deliver the additional GitHub decisions.
 -- notify() suppresses system notifications when *any* Tern window has
 -- focus. In that case fan out the fallback toast once per open window.
--- A new or reloaded window didn't participate in an earlier delivery.
 local opened = os.time()
+local generation = 0
 local lastToast: number? = nil
 local function toast(cx: WindowCx, notice: any)
 	if notice and notice.token ~= lastToast and os.time() < notice.expires then
@@ -130,25 +130,50 @@ local function toast(cx: WindowCx, notice: any)
 	end
 end
 
-local function alerts(cx: WindowCx?)
-	tern.timer(30000, alerts)
-	if not cx then return end
-	cx.hosts:send("local", { op = "alerts" }):next(function(result, err, fresh)
-		if err or not fresh or not result then return end
-		local notice, fallback = result.notice, result.toast
-		local show = fallback and fallback.sent > opened and fallback.token ~= lastToast
-			and os.time() < fallback.expires
-		if not show and not notice then return end
-		-- Only check storage in the window immediately before posting: a
-		-- stop may have won while the host's response was in flight.
-		local current = tern.kv.get("reviews")
-		if not current then return end
-		if show and current.toast and current.toast.token == fallback.token then toast(fresh, fallback) end
-		if not notice or os.time() >= notice.expires or not current.lease
-			or current.lease.token ~= notice.token then return end
+local function validate(cx: WindowCx, claim: any)
+	local validating = generation
+	cx.hosts:send("local", claim):next(function(current, err, fresh)
+		if err or not fresh or not current or (not current.toast and not current.notice) then return end
+		-- A stop or another wake crossed the answer. Check the same tokens
+		-- again, rather than abandoning a still-valid claim until it expires.
+		if validating ~= generation then
+			validate(fresh, claim)
+			return
+		end
+		if current.toast and current.toast.sent >= opened then toast(fresh, current.toast) end
+		local notice = current.notice
+		if not notice or os.time() >= notice.expires then return end
 		local posted = fresh:notify({ id = "reviews", title = notice.title, body = notice.body })
 		if not posted then toast(fresh, notice) end
 		fresh.hosts:send("local", { op = "delivered", token = notice.token, posted = posted })
 	end)
 end
-tern.timer(3000, alerts)
+
+local caughtUp = false
+local function alerts(cx: WindowCx, wake: boolean)
+	if not wake and caughtUp then return end
+	cx.hosts:send("local", { op = "alerts" }):next(function(result, err, fresh)
+		if err or not fresh or not result then return end
+		caughtUp = true
+		-- A new or reloaded window didn't participate in an earlier toast.
+		local fallback = if wake and result.toast ~= lastToast then result.toast else nil
+		if result.notice or fallback then
+			validate(fresh, { op = "validate", notice = result.notice, toast = fallback })
+		end
+	end)
+end
+
+tern.on("host_wake", function(cx: WindowCx)
+	generation += 1
+	alerts(cx, true)
+end)
+
+-- window_start waits for local hosts, but doesn't run again on reload.
+-- Catch up once on VM load in that case; never poll from a desktop.
+local catchup = tern.timer(0, function(cx: WindowCx?)
+	if cx then alerts(cx, false) end
+end)
+tern.on("window_start", function(cx: WindowCx)
+	catchup:cancel()
+	alerts(cx, false)
+end)

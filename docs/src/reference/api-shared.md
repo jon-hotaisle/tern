@@ -511,7 +511,9 @@ status, not an await error.
 Every process also gets `TERN_PLUGIN_DATA` set to `tern.plugin.data`. In
 the window context it also gets `TERN_WINDOW_KEY` set to the window's key
 ([`cx:window_key()`](api-window.md#window-cx)), so `tern …` commands it
-runs work on that window's sessions; `opts.env` can override either.
+runs work on that window's sessions. The daemon sets `TERN_DAEMON_SOCKET`
+for host plugins' children so their commands reach that daemon even on a
+custom socket. `opts.env` can override the window key or daemon socket.
 
 On macOS and Linux a process runs with the `PATH` the user's login shell
 builds, and its program is looked up there, as a terminal's prompt finds it:
@@ -603,8 +605,7 @@ happened; `exit` comes after the last of the output.
 | `close_stdin()` | Closes its stdin after what was queued |
 | `kill(signal?)` | `"terminate"` (SIGTERM, default), `"interrupt"` (SIGINT) or `"kill"` (SIGKILL); on Windows each ends the process. No effect once it ended |
 
-A child gets the same environment as `run`'s (`TERN_PLUGIN_DATA`, and
-`TERN_WINDOW_KEY` in the window context). Its stdin stays open until
+A child gets the same environment as `run`'s. Its stdin stays open until
 `close_stdin` or the VM's end.
 
 At most 16 MiB of output waits for the callbacks (each line or chunk counts

@@ -9,7 +9,8 @@ fn scenario(code: &str) {
 	lua.load(
 		r#"
 		local store = {}
-		local requests = {}
+		local requests, windows, wakes = {}, {}, {}
+		local active
 		now = 1700000000
 		os.time = function() return now end
 		exports = {}
@@ -19,17 +20,34 @@ fn scenario(code: &str) {
 				context = function() end,
 			},
 			command = function() end,
-			on = function(name, fn) if name == "message" then message = fn end end,
+			on = function(name, fn)
+				if name == "message" then message = fn else active[name] = fn end
+			end,
+			wake_windows = function()
+				for _, cx in windows do
+					if not cx.closed then table.insert(wakes, cx) end
+				end
+			end,
 			kv = {
-				get = function(k) return store[k] end,
-				set = function(k, v) store[k] = v end,
-				locked = function(f) return f() end,
+				get = function(k) assert(not active, "UI read storage"); return store[k] end,
+				set = function(k, v) assert(not active, "UI wrote storage"); store[k] = v end,
+				locked = function(f) assert(not active, "UI locked storage"); return f() end,
 			},
 			json = { array = function() return {} end, decode = function(text) return text end },
 			timer = function(ms, cb)
-				local deadline = now + ms / 1000
-				tick = function(cx) now = math.max(now, deadline); cb(cx) end
-				return { cancel = function() tick = nil end }
+				if active then
+					local cx = active
+					cx.timer = cb
+					return { cancel = function() cx.timer = nil end }
+				end
+				local deadline, previous = now + ms / 1000, tick
+				local function run()
+					if tick == run then tick = previous end
+					now = math.max(now, deadline)
+					cb()
+				end
+				tick = run
+				return { cancel = function() if tick == run then tick = previous end end }
 			end,
 			process = { run = function(_, _, cb) table.insert(requests, cb) end },
 		}
@@ -39,21 +57,59 @@ fn scenario(code: &str) {
 			table.remove(requests, 1)({ status = status or 0, stdout = {data = data} })
 		end
 		function claim()
-			return reviews.alerts().notice or {}
+			local token = reviews.alerts().notice
+			return token and reviews.validate(token).notice or {}
 		end
 		function deliver()
 			local notice = claim()
 			if notice.token then reviews.delivered(notice.token, true) end
 			return notice.body
 		end
-		function foreground(alerts)
-			local cx = { hosts = {}, toast = function(_, _, _, body) table.insert(alerts, body) end }
-			function cx.hosts:send(_, msg)
+		function ui(cx, fn, ...)
+			active = cx
+			fn(...)
+			active = nil
+		end
+		function open_window(posted, reload)
+			local cx = { hosts = {}, notices = {}, toasts = {}, calls = 0 }
+			function cx:toast(_, _, body) table.insert(self.toasts, body) end
+			function cx:notify(notice)
+				table.insert(self.notices, notice.body)
+				return posted
+			end
+			function cx.hosts:send(host, msg)
+				assert(host == "local" and active == cx)
+				cx.calls += 1
+				active = nil
 				local response = message({data = msg})
-				return {next = function(_, cb) cb(response, nil, cx) end}
+				active = cx
+				return {next = function(_, cb)
+					if msg.op == cx.hold then
+						cx.reply = response
+						cx.release = function() ui(cx, cb, response, nil, cx) end
+					else
+						cb(response, nil, cx)
+					end
+				end}
+			end
+			table.insert(windows, cx)
+			ui(cx, load_window)
+			if reload then
+				local start = cx.timer
+				cx.timer = nil
+				ui(cx, start, cx)
+			else
+				ui(cx, cx.window_start, cx)
 			end
 			return cx
 		end
+		function pump()
+			while #wakes > 0 do
+				local cx = table.remove(wakes, 1)
+				if not cx.closed then ui(cx, cx.host_wake, cx) end
+			end
+		end
+		function fetching() return #requests > 0 end
 		first = {id = 'one', createdAt = '2026-12-31T12:00:00Z'}
 		thread = { id = 'first', isResolved = false, isOutdated = false, comments = {nodes = {first}} }
 		rollup = { state = 'SUCCESS' }
@@ -86,7 +142,7 @@ fn scenario(code: &str) {
 		.into_function()
 		.unwrap();
 	lua.globals().set("load_window", window).unwrap();
-	lua.load("load_window(); window_tick = tick; reviews.enable(true)")
+	lua.load("ui({}, load_window); reviews.enable(true)")
 		.exec()
 		.unwrap();
 	lua.load(code).exec().unwrap();
@@ -168,7 +224,7 @@ fn unavailable_storage_at_startup_does_not_disable_the_watch() {
 		tern.kv.get = function() error('storage unavailable') end
 		reviews = load_reviews()
 		local start = tick
-		load_window()
+		ui({}, load_window)
 		assert(not pcall(start))
 		tern.kv.get = get
 		tick(); finish(pr)
@@ -302,25 +358,67 @@ fn returning_to_the_first_page_is_not_new_feedback() {
 }
 
 #[test]
+fn idle_windows_do_not_poll_for_alerts_or_start_github() {
+	scenario(
+		r"
+		finish(nil)
+		reviews.enable(false)
+		local a, b = open_window(true), open_window(true, true)
+		local calls = a.calls + b.calls
+		tick(); pump()
+		assert(not a.timer and not b.timer and a.calls + b.calls == calls and not fetching())
+		reviews.enable(true)
+		finish(nil); pump()
+		assert(a.calls + b.calls == calls)
+		tick(); finish(pr); pump()
+		assert(#a.notices == 1 and #b.notices == 0 and #b.toasts == 0)
+		reviews.enable(false)
+		pump()
+		calls = a.calls + b.calls
+		tick(); pump()
+		assert(not a.timer and not b.timer and a.calls + b.calls == calls and not fetching())
+	",
+	);
+}
+
+#[test]
+fn opening_or_reloading_a_window_catches_up_on_an_undelivered_notice() {
+	scenario(
+		r"
+		finish(pr); pump()
+		local cx = open_window(true)
+		assert(cx.notices[1] == 'owner/repo#5: unresolved feedback' and not deliver())
+		cx.closed = true
+		thread.id = 'follow-up'
+		tick(); finish(pr); pump()
+		local reloaded = open_window(true, true)
+		assert(reloaded.notices[1] == 'owner/repo#5: unresolved feedback')
+		assert(#open_window(true).notices == 0 and not deliver())
+	",
+	);
+}
+
+#[test]
 fn closed_window_releases_alert_and_the_foreground_window_gets_the_fallback() {
 	scenario(
 		r"
-		finish(pr)
-		local abandoned = claim()
-		assert(abandoned.token and not claim().token)
-		now += 31
-		local nextNotice = claim()
-		reviews.delivered(abandoned.token, true)
-		reviews.delivered(nextNotice.token, false)
-		local alerts = {}
-		local cx = foreground(alerts)
-		window_tick(cx)
-		now += 30
-		window_tick(cx)
-		load_window()
-		tick(cx)
-		assert(#alerts == 1 and alerts[1] == 'owner/repo#5: unresolved feedback')
-		assert(not deliver())
+		local closing, nextWindow = open_window(false), open_window(false)
+		closing.hold = 'alerts'
+		finish(pr); pump()
+		local abandoned = closing.reply.notice
+		assert(abandoned and not claim().token)
+		closing.closed = true
+		local foreground = open_window(false)
+		nextWindow.hold = 'validate'
+		tick(); pump()
+		assert(nextWindow.reply.notice.token ~= abandoned and not fetching())
+		reviews.delivered(abandoned, true)
+		nextWindow.release(); pump()
+		assert(#nextWindow.notices == 1 and #foreground.notices == 0)
+		for _, cx in {nextWindow, foreground} do
+			assert(#cx.toasts == 1 and cx.toasts[1] == 'owner/repo#5: unresolved feedback')
+		end
+		assert(#open_window(false, true).toasts == 0 and not deliver())
 	",
 	);
 }
@@ -350,18 +448,43 @@ fn stopping_the_watch_invalidates_a_claim_in_transit() {
 	scenario(
 		r"
 		finish(pr)
-		local pending, posted
-		local cx = {hosts = {}, notify = function() posted = true; return true end}
-		function cx.hosts:send(_, msg)
-			if msg.op == 'alerts' then
-				local result = reviews.alerts()
-				return {next = function(_, cb) pending = function() cb(result, nil, cx) end end}
-			end
+		local cx = open_window(true)
+		assert(#cx.notices == 1)
+		for _, stage in {'alerts', 'validate'} do
+			cx.hold = stage
+			thread.id = stage
+			tick(); finish(pr); pump()
+			local release = cx.release
+			assert(release)
+			cx.hold = nil
+			reviews.enable(false)
+			if stage == 'validate' then pump() end
+			release(); pump()
+			assert(#cx.notices == 1 and not reviews.brief().enabled)
+			cx.release = nil
+			reviews.enable(true)
+			finish(nil)
 		end
-		window_tick(cx)
-		reviews.enable(false)
-		pending()
-		assert(not posted and not reviews.brief().enabled)
+	",
+	);
+}
+
+#[test]
+fn overlapping_wakes_do_not_strand_a_valid_claim_or_replay_a_suppressed_notice() {
+	scenario(
+		r"
+		local cx, other = open_window(false), open_window(false)
+		cx.hold = 'validate'
+		finish(pr); pump()
+		tern.wake_windows(); pump()
+		cx.hold = nil
+		other.hold = 'validate'
+		cx.release(); pump()
+		assert(#cx.notices == 1 and #cx.toasts == 1 and other.release)
+		other.hold = nil
+		reviews.enable(false); pump()
+		other.release()
+		assert(#other.notices == 0 and #other.toasts == 0)
 	",
 	);
 }
@@ -372,9 +495,10 @@ fn a_poll_due_during_notification_delivery_waits_for_acknowledgment() {
 		r"
 		finish(pr)
 		now += 290
+		local due = tick
 		local notice = claim()
 		assert(notice.token)
-		tick()
+		due()
 		reviews.delivered(notice.token, true)
 		tick(); finish(pr)
 		assert(not deliver())
@@ -386,19 +510,17 @@ fn a_poll_due_during_notification_delivery_waits_for_acknowledgment() {
 }
 
 #[test]
-fn foreground_fallback_survives_a_poll_due_before_the_next_window_tick() {
+fn foreground_fallback_survives_a_poll_due_before_the_wake_arrives() {
 	scenario(
 		r"
+		local cx = open_window(false)
 		finish(pr)
 		now += 290
 		local notice = claim()
 		reviews.delivered(notice.token, false)
-		tick()
-		local refresh = tick
-		local alerts = {}
-		window_tick(foreground(alerts))
-		assert(#alerts == 1 and alerts[1] == 'owner/repo#5: unresolved feedback')
-		refresh(); finish(pr)
+		tick(); pump()
+		assert(#cx.toasts == 1 and cx.toasts[1] == 'owner/repo#5: unresolved feedback')
+		tick(); finish(pr)
 		assert(not deliver())
 	",
 	);
@@ -408,14 +530,14 @@ fn foreground_fallback_survives_a_poll_due_before_the_next_window_tick() {
 fn a_late_fallback_is_visible_even_when_the_next_fetch_has_started() {
 	scenario(
 		r"
+		local cx = open_window(false)
 		finish(pr)
+		local due = tick
 		local notice = claim()
-		tick()
+		due()
 		reviews.delivered(notice.token, false)
-		finish(pr)
-		local alerts = {}
-		window_tick(foreground(alerts))
-		assert(#alerts == 1 and alerts[1] == 'owner/repo#5: unresolved feedback')
+		finish(pr); pump()
+		assert(#cx.toasts == 1 and cx.toasts[1] == 'owner/repo#5: unresolved feedback')
 		assert(not deliver())
 	",
 	);
@@ -451,22 +573,21 @@ fn briefing_reads_each_other_window_once_and_keeps_partial_results() {
 		local callbacks = {}
 		tern.process.run = function(argv, _, cb)
 			local key = argv[table.find(argv, '--window') + 1]
-			assert(not callbacks[key])
+			assert(not callbacks[key] and table.find(argv, '--json'))
+			if key == '2' then
+				assert(argv[2] == 'inspect' and table.find(argv, '--windows'))
+			else
+				assert(argv[2] == 'agents' and table.find(argv, '--summary'))
+			end
 			callbacks[key] = cb
 		end
 		local report
 		message({window = '2', data = {op = 'brief'}, reply = function(_, result) report = result end})
-		callbacks['2']({status = 0, stdout = {clients = {
-			{kind = 'window', window = '2'}, {kind = 'window', window = ''},
-			{kind = 'window', window = ''}, {kind = 'window', window = '3'},
-			{kind = 'cli', window = '4'},
-		}}})
-		callbacks['3']({status = 1, stdout = ''})
+		callbacks['2']({status = 0, stdout = {'', '2', '3'}})
+		callbacks['3']({status = 2, stdout = '', stderr = 'unknown flag --summary'})
 		assert(not report)
 		callbacks['']({status = 0, stdout = {
-			{pane = 1, host = 2, omp_target = 'live', cwd = '/repo', state = 'working', last_message = 'private'},
-			{pane = 2, omp_target = 'old', state = 'exited'},
-			{pane = 3, omp_session_file = 'old', state = 'idle'},
+			{pane = 1, host = 2, cwd = '/repo', state = 'working'},
 		}})
 		assert(report.scope_error and #report.other == 1)
 		local p = report.other[1]
