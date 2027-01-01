@@ -2206,9 +2206,11 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 				stencil_i18n::tr!("core.palette.off")
 			})
 			.into_owned(),
-			Command::FontUp | Command::FontDown | Command::FontReset => {
-				format!("{}px", s.settings.font_size)
-			},
+			Command::FontUp | Command::FontDown | Command::FontReset => super::zoom::page_target(app)
+				.map_or_else(
+					|| format!("{}px", super::zoom::font_size(app)),
+					|(_, zoom)| format!("{:.0}%", zoom * 100.0),
+				),
 			Command::ShowPreviousTab => s.previous_tab().map_or_default(|i| s.tab_title(&s.tabs[i])),
 			Command::ReopenClosedTab => s.closed_tabs().next().map_or_default(|c| c.title.clone()),
 			Command::SwitchHost => s

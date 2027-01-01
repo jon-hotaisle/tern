@@ -366,19 +366,23 @@ fn move_page(app: &mut Tern) {
 	});
 }
 
-/// Text size: a stepper over the font size, a selection tick per step and
-/// a rigid tap at the ends.
+/// The focused browser steps its page zoom; other panes step the font size.
 fn text_size(app: &mut Tern, group: NodeId) {
-	let font = super::zoom::font_size(app);
+	let (title, label, icon) = if super::zoom::page_target(app).is_some() {
+		(tr!("widgets.screen.zoom"), tr!("widgets.screen.zoom"), Icon::ZoomIn)
+	} else {
+		(tr!("phone.actions.text_size"), tr!("phone.actions.text_size_2"), Icon::Type)
+	};
+	let (value, min, max) = step_value(app);
 	let ui = &mut app.ui;
-	let row = phone_sheet::control_row(ui, group, &tr!("phone.actions.text_size"), Some(Icon::Type));
+	let row = phone_sheet::control_row(ui, group, &title, Some(icon));
 	let parts = Rc::new(Cell::new(None));
 	let (minus, plus) = (parts.clone(), parts.clone());
 	let step = phone_sheet::stepper(
 		ui,
 		row,
-		&tr!("phone.actions.text_size_2"),
-		&font.to_string(),
+		&label,
+		&value,
 		move |doc| {
 			let step = minus.get();
 			super::defer(doc, move |app| step_font(app, Command::FontDown, step));
@@ -389,34 +393,40 @@ fn text_size(app: &mut Tern, group: NodeId) {
 		},
 	);
 	parts.set(Some(step));
-	show_font(ui, step, font);
+	ui.set_attr(step.minus, "disabled", min);
+	ui.set_attr(step.plus, "disabled", max);
+}
+
+/// Display value and whether the lower and upper limits have been reached.
+fn step_value(app: &Tern) -> (String, bool, bool) {
+	if let Some((_, zoom)) = super::zoom::page_target(app) {
+		let (min, max) = super::zoom::PAGE_RANGE;
+		(format!("{:.0}%", zoom * 100.0), zoom <= min, zoom >= max)
+	} else {
+		let font = super::zoom::font_size(app);
+		let (min, max) = stencil_termview::FONT_RANGE;
+		(font.to_string(), font <= min, font >= max)
+	}
 }
 
 /// Runs `command` (Increase or Decrease font size) from stepper `step`,
 /// showing the new size.
 fn step_font(app: &mut Tern, command: Command, step: Option<phone_sheet::Stepper>) {
 	command.run(app);
-	let now = super::zoom::font_size(app);
-	let (min, max) = stencil_termview::FONT_RANGE;
+	let (value, min, max) = step_value(app);
 	touch::haptic(
 		app,
-		if now == min || now == max {
+		if min || max {
 			Haptic::Rigid
 		} else {
 			Haptic::Selection
 		},
 	);
 	if let Some(step) = step.filter(|s| app.ui.contains(s.value)) {
-		show_font(&mut app.ui, step, now);
+		app.ui.set_text(step.value, &value);
+		app.ui.set_attr(step.minus, "disabled", min);
+		app.ui.set_attr(step.plus, "disabled", max);
 	}
-}
-
-/// Shows font size `font` in stepper `step`, its − and + off at the ends.
-fn show_font(ui: &mut Document, step: phone_sheet::Stepper, font: u16) {
-	let (min, max) = stencil_termview::FONT_RANGE;
-	ui.set_text(step.value, &font.to_string());
-	ui.set_attr(step.minus, "disabled", font <= min);
-	ui.set_attr(step.plus, "disabled", font >= max);
 }
 
 /// Color: a line of dots (none, then each color); a tap applies `apply` and

@@ -13,9 +13,9 @@
 //! (`tern_surface::View`) zoom their regions by the same ratio (their
 //! sheets are drawn for the same default), so equal px read equal in a
 //! surface and in a block beside it; their text in the terminal's face
-//! keeps the terminal's size. File editors have their own zoom. Browser blocks'
-//! pages take the same ratio as a page zoom (`browser::sync`), times the
-//! block's own: a pinch over a page zooms that page alone ([`magnify_page`]). A
+//! keeps the terminal's size. File editors have their own zoom. Each browser
+//! tab has its own page zoom: size keys and pinches over the browser change
+//! that page alone ([`step_font`], [`magnify_page`]). A
 //! notebook's cells follow the notebook's text size instead (`--nb-zoom`:
 //! the terminal's font size until ⌘+ ⌘− change it in that block). Dims and
 //! backdrops, dragged widths (the Files pane) and live thumbnails stay
@@ -47,8 +47,7 @@ use stencil_ui::{Document, Event, EventKind, NodeId, RetainedComponent, ScrollPh
 use super::Tern;
 use crate::{session::Pane, settings::DEFAULT_FONT};
 
-/// A browser block's page zoom range, on top of the font size's (Safari's
-/// 50–300%).
+/// A browser tab's page zoom range (Safari's 50–300%).
 pub const PAGE_RANGE: (f32, f32) = (0.5, 3.0);
 /// Page zoom steps per 100%: a pinch moves it in 5% steps, each reflowing
 /// the page, rather than every finger move.
@@ -121,6 +120,13 @@ fn editor_active(app: &Tern) -> bool {
 	matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex))
 }
 
+/// The tab the size commands act on, unless an editor above it has the keys.
+pub(super) fn page_target(app: &Tern) -> Option<(u64, f32)> {
+	let pane = app.session.focused()?;
+	let page = pane.page()?;
+	(!editor_active(app)).then_some((pane.id, page.zoom))
+}
+
 /// Size shown by the phone's text stepper for the active view.
 pub fn font_size(app: &Tern) -> u16 {
 	let settings = &app.session.settings;
@@ -131,9 +137,14 @@ pub fn font_size(app: &Tern) -> u16 {
 	}
 }
 
-/// Steps the focused view's font, or resets it (and a focused browser block's
-/// page zoom) when `by` is absent.
+/// Steps the focused page by ten percentage points or the font by one pixel.
+/// Reset affects only the same target.
 pub fn step_font(app: &mut Tern, by: Option<i16>) {
+	if let Some((id, zoom)) = page_target(app) {
+		let next = by.map_or(1.0, |step| page_sized(zoom + f32::from(step) / 10.0));
+		app.session.set_page_zoom(id, next);
+		return;
+	}
 	let s = &app.session.settings;
 	if editor_active(app) {
 		let px = by.map_or(DEFAULT_FONT, |step| s.files.font_size.saturating_add_signed(step));
@@ -143,9 +154,6 @@ pub fn step_font(app: &mut Tern, by: Option<i16>) {
 			.zoom_font(s.font_size.saturating_add_signed(step));
 	} else {
 		app.session.reset_font();
-		if let Some(id) = app.session.focus_id() {
-			app.session.set_page_zoom(id, 1.0);
-		}
 	}
 }
 
@@ -226,16 +234,15 @@ pub fn magnify_page(app: &mut Tern, id: u64, ev: &mut Event) {
 	};
 	ev.prevent();
 	app.zoom.page = Some((id, from, scale));
-	if app.session.set_page_zoom(id, page_sized(from, scale)) {
+	if app.session.set_page_zoom(id, page_sized(from * scale)) {
 		app.render();
 	}
 }
 
-/// The page zoom `zoom` scaled by `scale`, in [`PAGE_STEPS`] within
-/// [`PAGE_RANGE`].
-fn page_sized(zoom: f32, scale: f32) -> f32 {
+/// Keep pinches and keys on the same 5% grid, including at both limits.
+fn page_sized(zoom: f32) -> f32 {
 	let (min, max) = PAGE_RANGE;
-	((zoom * scale * PAGE_STEPS).round() / PAGE_STEPS).clamp(min, max)
+	((zoom * PAGE_STEPS).round() / PAGE_STEPS).clamp(min, max)
 }
 
 /// The font `font` scaled by `scale`, in whole pixels within the grid's
@@ -265,10 +272,9 @@ mod tests {
 	#[test]
 	fn the_page_zoom_follows_the_pinch_in_steps_within_its_range() {
 		let (min, max) = PAGE_RANGE;
-		assert_eq!(page_sized(1.0, 1.0), 1.0);
-		assert_eq!(page_sized(1.0, 1.02), 1.0, "under half a step stays");
-		assert_eq!(page_sized(1.0, 1.04), 1.05);
-		assert_eq!(page_sized(1.5, 2.0), max);
-		assert_eq!(page_sized(1.0, 0.01), min);
+		assert_eq!(page_sized(1.02), 1.0, "under half a step stays");
+		assert_eq!(page_sized(1.04), 1.05);
+		assert_eq!(page_sized(3.1), max);
+		assert_eq!(page_sized(0.01), min);
 	}
 }

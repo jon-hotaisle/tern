@@ -1661,6 +1661,15 @@ impl Command {
 	/// name groups where the vertical tabs are grouped another way.
 	pub fn label_in(self, app: &Tern) -> Cow<'static, str> {
 		match self {
+			Self::FontUp if super::zoom::page_target(app).is_some() => {
+				stencil_i18n::tr!("widgets.screen.zoom_in")
+			},
+			Self::FontDown if super::zoom::page_target(app).is_some() => {
+				stencil_i18n::tr!("widgets.screen.zoom_out")
+			},
+			Self::FontReset if super::zoom::page_target(app).is_some() => {
+				stencil_i18n::tr!("widgets.screen.actual_size")
+			},
 			Self::MoveTabLeft if vtabs::column(app) => stencil_i18n::tr!("core.commands.move_tab_up"),
 			Self::MoveTabRight if vtabs::column(app) => {
 				stencil_i18n::tr!("core.commands.move_tab_down")

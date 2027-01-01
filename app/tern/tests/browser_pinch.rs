@@ -146,6 +146,9 @@ fn non_expanded_pip_and_workplane_keep_pinch_to_page_off() {
 #[test]
 fn font_reset_resets_focused_browser_page_zoom_only() {
 	let mut app = test_app(false);
+	Command::FontUp.run(&mut app);
+	let font = app.session.settings.font_size;
+	let ui_size = app.session.settings.ui_size();
 	let first = app.session.new_browser("https://a.example/", Where::Tab);
 	let second = app.session.new_browser("https://b.example/", Where::Beside);
 	app.render();
@@ -177,12 +180,23 @@ fn font_reset_resets_focused_browser_page_zoom_only() {
 		"unfocused browser block keeps its page zoom"
 	);
 
+	assert_eq!(app.session.settings.font_size, font);
+	assert_eq!(app.session.settings.ui_size(), ui_size);
 	Command::FontUp.run(&mut app);
-	assert!(app.session.set_page_zoom(second, 1.5));
-	app.render();
-	assert!(page_slot(&mut app, second).page_zoom > 1.5);
-	Command::FontReset.run(&mut app);
+	assert_eq!(page_slot(&mut app, second).page_zoom, 1.1);
+	assert_eq!(page_slot(&mut app, first).page_zoom, 1.5);
+	assert_eq!(app.session.settings.font_size, font);
+	Command::FontDown.run(&mut app);
 	assert_eq!(page_slot(&mut app, second).page_zoom, 1.0);
+	assert_eq!(app.session.settings.ui_size(), ui_size);
+	for (edge, key) in
+		[(zoom::PAGE_RANGE.0, Command::FontDown), (zoom::PAGE_RANGE.1, Command::FontUp)]
+	{
+		assert!(app.session.set_page_zoom(second, edge));
+		key.run(&mut app);
+		assert_eq!(page_slot(&mut app, second).page_zoom, edge);
+		assert_eq!(app.session.settings.font_size, font, "no fallthrough at the limit");
+	}
 }
 
 #[cfg(target_os = "macos")]
