@@ -433,18 +433,62 @@ impl Session {
 		changed
 	}
 
-	/// Moves a tab to another block, returning its new key and whether
-	/// its live page can follow it there.
-	pub fn transfer_tab(&mut self, from: u64, key: u64, to: u64, at: usize) -> Option<(u64, bool)> {
+	/// A whole browser moves without reopening any page in another store.
+	pub fn can_combine_browsers(&self, from: u64, to: u64) -> bool {
+		let Some(src) = self.pane(from).and_then(Pane::tabs) else {
+			return false;
+		};
+		let Some(dst) = self.pane(to).and_then(Pane::page) else {
+			return false;
+		};
+		host_of(from) == host_of(to) && src.iter().all(|(_, page)| page.profile == dst.profile)
+	}
+
+	/// Moves one tab or a whole browser into the gap at `at`. The window
+	/// reparents each live page before the vacated block leaves the stage.
+	pub fn transfer_tabs(
+		&mut self,
+		from: u64,
+		key: Option<u64>,
+		to: u64,
+		at: usize,
+		mut adopt: impl FnMut(u64, u64),
+	) -> Option<()> {
+		if key.is_none() && !self.can_combine_browsers(from, to) {
+			return None;
+		}
 		let index = |id| self.panes.iter().position(|pane| pane.id == id);
 		let indices = [index(from)?, index(to)?];
 		let [src, dst] = self.panes.get_disjoint_mut(indices).ok()?;
-		let same_host = super::hosts::host_of(from) == super::hosts::host_of(to);
-		let moved = src
-			.tabs_mut()?
-			.transfer(key, dst.tabs_mut()?, at, same_host)?;
-		self.touch();
-		Some(moved)
+		let (src, dst) = (src.tabs_mut()?, dst.tabs_mut()?);
+		let same_host = host_of(from) == host_of(to);
+		let count = src.len();
+		if let Some(key) = key {
+			let (new, live) = src.transfer(key, dst, at, same_host)?;
+			if live {
+				adopt(key, new);
+			}
+		} else {
+			let shown = src.shown_key();
+			let mut selected = dst.shown_key();
+			for offset in 0..count {
+				let (old, _) = src.iter().next().expect("tabs are never empty");
+				let (new, _) = src
+					.transfer(old, dst, at + offset, true)
+					.expect("first tab");
+				adopt(old, new);
+				if old == shown {
+					selected = new;
+				}
+			}
+			dst.edit(TabEdit::Select(selected));
+		}
+		if key.is_none() || count == 1 {
+			self.close_pane(from);
+		} else {
+			self.touch();
+		}
+		Some(())
 	}
 
 	/// Applies what the user did to browser block `id`'s tabs (every window

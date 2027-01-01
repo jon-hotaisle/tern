@@ -13,8 +13,8 @@
 //!
 //! A view holds its pages as tabs ([`Tabs`]), each in a page area with a web
 //! view of its own, the shown one displayed and the others kept live out of
-//! sight. The toolbar's + opens a blank tab; from two tabs on, a strip over
-//! the toolbar lists them as Chrome's does, each with an icon (a spinner
+//! sight. The toolbar's + opens a blank tab. With multiple tabs or a peer
+//! to drag to, a strip lists the tabs, each with an icon (a spinner
 //! while its page loads), its title and a close button, the shown tab joined
 //! to the toolbar. A press shows a tab and a drag moves it along the strip;
 //! its × or a middle click closes it; the strip's + or a double click on its
@@ -924,8 +924,8 @@ impl BrowserView {
 	///
 	/// DOM: `<div class="kit-web">` (`.tabbed` with two tabs or more), then
 	/// the tab strip `.kit-web-tabs` (`role="tablist"`, `hidden` with one
-	/// tab) holding a `.kit-web-tab` per tab (`role="tab"`; `.on` shown,
-	/// `.loading` while its page loads, `.drag` while dragged: icon
+	/// tab and no transfer peer) holding a `.kit-web-tab` per tab (`role="tab"`;
+	/// `.on` shown, `.loading` while its page loads, `.drag` while dragged: icon
 	/// `.kit-web-tab-ic`, title `.kit-web-tab-t`, close
 	/// `button.kit-web-tab-x`) and the new tab button `button.kit-web-new`.
 	/// Then `<div class="kit-web-bar" role="toolbar">`: back, forward, reload
@@ -1268,8 +1268,33 @@ impl BrowserView {
 	/// (hosts showing two side by side): a tab dragged off the strip
 	/// onto another's strip, or onto the toolbar of one showing a single
 	/// page, goes there ([`BrowserAction::Transfer`]).
-	pub const fn allow_transfers(&mut self, on: bool) {
-		self.transfers = on;
+	pub fn allow_transfers(&mut self, ui: &mut Document, on: bool) {
+		if self.transfers != on {
+			self.transfers = on;
+			ui.toggle_class(self.root, "transfers", on);
+			ui.set_attr(self.strip, "hidden", !on && self.tabs.len() == 1);
+		}
+	}
+
+	/// The insertion gap and its marker for a tab or group dropped over
+	/// `hit` on this strip. Hosts dragging whole views use the same gaps.
+	pub fn tab_gap(&self, doc: &Document, hit: NodeId, x: f32) -> Option<(usize, NodeId)> {
+		if !self.transfers {
+			return None;
+		}
+		if doc.closest(hit, ".kit-web-tabs") != Some(self.strip) {
+			return (self.tabs.len() == 1 && doc.closest(hit, ".kit-web-bar") == Some(self.bar))
+				.then_some((1, self.strip_add));
+		}
+		let at = self
+			.views
+			.iter()
+			.position(|tab| {
+				let r = doc.rect_now(tab.head).raw();
+				x < r.x + r.w / 2.0
+			})
+			.unwrap_or(self.views.len());
+		Some((at, self.views.get(at).map_or(self.strip_add, |t| t.head)))
 	}
 
 	/// Shows the profile button for the store the pages keep their data in,
@@ -1538,7 +1563,7 @@ impl BrowserView {
 		let count = stencil_i18n::tr!("browser.tab_count", count = self.tabs.len());
 		set_text(ui, self.count, &count);
 		let tabbed = self.tabs.len() > 1;
-		ui.set_attr(strip, "hidden", !tabbed);
+		ui.set_attr(strip, "hidden", !tabbed && !self.transfers);
 		ui.toggle_class(self.root, "tabbed", tabbed);
 		if old.shown_key() != shown {
 			// The address field shows the address of the tab shown now.
@@ -1638,7 +1663,10 @@ impl BrowserView {
 	/// private page): for a view about to go (its block closing), taken as
 	/// the window next syncs its web views, should the page still be there.
 	pub fn keep_still(&self, ui: &mut Document) {
-		self.shown_tab().leave(ui, self.tabs.shown());
+		// A closing view may have just handed its last page to another view.
+		if let Some(tab) = self.view_of(self.tabs.shown_key()) {
+			tab.leave(ui, self.tabs.shown());
+		}
 	}
 
 	/// Shows the tab overview (`open`), as Safari's on iPhone: a grid over
@@ -2341,6 +2369,7 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 			edit_tabs(doc, root, TabEdit::Close(key));
 		},
 		PointerButton::Primary => {
+			ev.prevent();
 			ev.stop();
 			edit_tabs(doc, root, TabEdit::Select(key));
 			let (x, y) = (ev.x, ev.y);
@@ -2366,7 +2395,7 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 /// Where a tab dragged out of view `root` lands under the pointer (hit
 /// tested: the capture holds the events): another view allowing transfers,
 /// the gap in its strip and the strip element after the gap, or, over the
-/// toolbar of one showing no strip, its end and that toolbar.
+/// toolbar of one showing a single tab, its end and that toolbar.
 fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usize, NodeId)> {
 	let hit = doc.hit_test(ev.x, ev.y)?;
 	let part = doc
@@ -2377,20 +2406,13 @@ fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usiz
 	if part == view.bar {
 		return (view.tabs.len() == 1).then_some((to, 1, view.bar));
 	}
-	let at = view
-		.views
-		.iter()
-		.position(|tab| {
-			let r = doc.rect_now(tab.head).raw();
-			ev.x < r.x + r.w / 2.0
-		})
-		.unwrap_or(view.views.len());
-	Some((to, at, view.views.get(at).map_or(view.strip_add, |t| t.head)))
+	let (at, marker) = view.tab_gap(doc, hit, ev.x)?;
+	Some((to, at, marker))
 }
 
-/// Marks drop place `node` ([`destination`]): the strip element after the
-/// gap makes room, a toolbar lights up.
-fn mark_drop(doc: &mut Document, node: NodeId, on: bool) {
+/// Marks the insertion point from [`BrowserView::tab_gap`] or the
+/// receiving toolbar: the strip makes room, a toolbar lights up.
+pub fn mark_drop(doc: &mut Document, node: NodeId, on: bool) {
 	let class = if doc.has_class(node, "kit-web-bar") {
 		"drop-into"
 	} else {

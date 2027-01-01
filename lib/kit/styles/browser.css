@@ -1,4 +1,4 @@
-/* browser views (BrowserView), kit-only, drawn as Chrome draws a window: with two tabs or more a strip of tabs, then the
+/* browser views (BrowserView), kit-only, drawn as Chrome draws a window: with several tabs or a peer a strip, then the
    toolbar (back, forward, reload, a new tab, the address field, the profile button, open in the default browser) over
    the page area, where the window's web view sits; the card under it shows the page's title and address (all a headless
    shot has), and a loading bar runs along the toolbar's foot. Chrome's ladder of surfaces: the strip a step darker than
@@ -17,7 +17,7 @@
 		--kit-web-bar-h: 40px;
 		background: var(--bg-3);
 	}
-	/* the tab strip (two tabs or more): Chrome's tabs on the page (`--bg-2`), each an icon (a spinner while its page
+	/* the tab strip: Chrome's tabs on the page (`--bg-2`), each an icon (a spinner while its page
    loads), its title fading out and ×, hairlines between the ones at rest; a hovered tab lights an inset plate, the
    shown one is the toolbar's card (`--bg-4`) and runs into it through concave fillets at its feet; + after the last */
 	.kit-web-tabs {
@@ -27,9 +27,10 @@
 		height: var(--kit-web-strip-h);
 		padding: 0 10px;
 		background: var(--bg-2);
+		user-select: none;
 		/* Make room at the insertion gap on a drop from another strip. */
 		> .drop-before {
-			transform: translateX(10px);
+			margin-left: 10px;
 		}
 		&[hidden] {
 			display: none;
@@ -109,6 +110,12 @@
 				background: radial-gradient(circle at 100% 0, transparent 8.5px, var(--bg-4) 9px);
 			}
 		}
+		.kit-web.transfers & {
+			cursor: grab;
+			&:active {
+				cursor: grabbing;
+			}
+		}
 		&.drag {
 			z-index: 2;
 			transition: none;
@@ -168,6 +175,9 @@
 		overflow: hidden;
 		-webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 		mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+	}
+	.kit-web:not(.tabbed) .kit-web-tab-x {
+		display: none;
 	}
 	.kit-web-tab-x {
 		flex: none;
@@ -260,7 +270,7 @@
 		}
 	}
 	/* the toolbar's + stands in for the strip's while there is no strip */
-	.kit-web.tabbed .kit-web-add {
+	.kit-web:is(.tabbed, .transfers) .kit-web-add {
 		display: none;
 	}
 	/* the tab overview (BrowserView::show_overview), Safari's: a grid of tiles over the whole view, each its page (its kept
@@ -719,7 +729,7 @@
 		&.on {
 			opacity: 1;
 		}
-		.kit-web.tabbed > & {
+		.kit-web:is(.tabbed, .transfers) > & {
 			top: calc(var(--kit-web-strip-h) + var(--kit-web-bar-h) - 2px);
 		}
 	}

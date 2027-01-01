@@ -21,6 +21,7 @@
 //! panes fly to their new slots (`stage`'s motion). Tabs in the tab bar
 //! and the vertical tab list accept
 //! it too ([`attach_tab`]): the pane moves into that tab, in any session.
+//! On another browser's tab strip a browser grip moves all its tabs instead.
 //! A drag that rests on another tab for [`SPRING_MS`] opens that tab under
 //! it, so what is dragged can land on a place of its choosing there.
 //! A Workplane and what lies on it take a drag their own way
@@ -144,6 +145,8 @@ pub struct PaneDrag {
 	dragging: Option<Dragged>,
 	/// Where it would land.
 	hover:    Option<Hover>,
+	/// The browser pane and strip marker receiving a whole browser.
+	tab_gap:  Option<(u64, NodeId)>,
 	/// `.tn-drop`, the overlay.
 	overlay:  NodeId,
 	/// The overlay's label.
@@ -662,9 +665,33 @@ fn over_pane(app: &mut Tern, pane: u64, root: NodeId, ev: &Event) {
 	}
 }
 
+/// The insertion gap is the same one an individual browser tab lights.
+fn mark_gap(app: &mut Tern, next: Option<(u64, NodeId)>) {
+	if app.pane_drag.tab_gap == next {
+		return;
+	}
+	if let Some((_, old)) = app.pane_drag.tab_gap
+		&& app.ui.contains(old)
+	{
+		stencil_kit::browser::mark_drop(&mut app.ui, old, false);
+	}
+	if let Some((_, node)) = next {
+		stencil_kit::browser::mark_drop(&mut app.ui, node, true);
+	}
+	app.pane_drag.tab_gap = next;
+}
+
 /// [`over_pane`]'s showing; the operation it answers, if any.
 fn over_pane_op(app: &mut Tern, pane: u64, root: NodeId, ev: &Event) -> Option<Option<DropOp>> {
 	let dragged = app.pane_drag.dragging.filter(|_| ev.kinds.text)?;
+	let gap = dragged
+		.pane()
+		.and_then(|from| super::browser::pane_gap(app, from, pane, ev));
+	mark_gap(app, gap.map(|(_, marker)| (pane, marker)));
+	if gap.is_some() {
+		set_hover(app, None);
+		return Some(Some(DropOp::Move));
+	}
 	if let Some(plane) = app.session.workplane_of(pane) {
 		let landing = workplane::drop::landing(app, plane, pane, dragged, Vec2::new(ev.x, ev.y));
 		set_hover(app, None);
@@ -690,6 +717,9 @@ fn over_pane_op(app: &mut Tern, pane: u64, root: NodeId, ev: &Event) -> Option<O
 /// The drag left pane `pane`: its overlay goes (the next pane's enter
 /// comes first and its over re-shows one).
 fn leave(app: &mut Tern, pane: u64) {
+	if app.pane_drag.tab_gap.is_some_and(|(id, _)| id == pane) {
+		mark_gap(app, None);
+	}
 	if app.pane_drag.hover.is_some_and(|h| h.pane == pane) {
 		set_hover(app, None);
 	}
@@ -705,6 +735,14 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 		return;
 	};
 	ev.stop();
+	if let Dragged::Pane(from) = dropped
+		&& app.pane_drag.dragging == Some(dropped)
+		&& let Some((at, _)) = super::browser::pane_gap(app, from, pane, ev)
+	{
+		clear(app);
+		super::browser::move_tabs(app, from, None, pane, at);
+		return;
+	}
 	if let Some(plane) = app.session.workplane_of(pane) {
 		let landing = workplane::drop::landing(app, plane, pane, dropped, Vec2::new(ev.x, ev.y));
 		clear(app);
@@ -908,6 +946,7 @@ fn zone(r: Rect, place: Place, stage: Size, size: Size) -> Rect {
 /// Clears the drag: overlay, lifted pane or card, a dragged glimpse's lean,
 /// highlighted tabs.
 pub fn clear(app: &mut Tern) {
+	mark_gap(app, None);
 	let body = app.ui.body();
 	app.ui.set_state(body, ActiveDrag(None));
 	app.ui.hide_top_layer(app.pane_drag.overlay);
@@ -922,6 +961,9 @@ pub fn clear(app: &mut Tern) {
 			app.ui.remove_class(view, "lifted");
 		}
 		super::park::dragging(app, pane, false);
+		if app.session.pane(pane).and_then(|p| p.page()).is_some() {
+			super::browser::end_drag(app);
+		}
 	}
 	app.pane_drag.press = None;
 	let html = app.ui.root();

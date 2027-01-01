@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Browser blocks
+
+- Drag a single page by its tab or an entire browser block by its grip onto another browser’s tab strip to combine them
+
 ## 1.1.0
 
 ### Added
