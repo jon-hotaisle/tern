@@ -122,6 +122,8 @@ pub(super) fn size_target(app: &Tern) -> SizeTarget {
 		&& !super::stage::surface_holds_keys(app)
 		&& !super::browser::content_overlay(app)
 		&& !super::files::has_focus(app)
+		&& !super::files::phone::is_open(app)
+		&& !super::phone_hosts::is_open(app)
 		&& !super::inspector_dock::has_focus(app)
 		&& !super::tabbar::chrome_has_keys(app)
 		&& !app

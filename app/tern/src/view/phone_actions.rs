@@ -368,7 +368,8 @@ fn move_page(app: &mut Tern) {
 
 /// The focused browser steps its page zoom; other panes step the font size.
 fn text_size(app: &mut Tern, group: NodeId) {
-	let (title, label, icon) = if super::zoom::page_target(app).is_some() {
+	let target = (app.session.focus_id(), super::zoom::size_target(app));
+	let (title, label, icon) = if target.1 == super::zoom::SizeTarget::Page {
 		(tr!("widgets.screen.zoom"), tr!("widgets.screen.zoom"), Icon::ZoomIn)
 	} else {
 		(tr!("phone.actions.text_size"), tr!("phone.actions.text_size_2"), Icon::Type)
@@ -385,11 +386,11 @@ fn text_size(app: &mut Tern, group: NodeId) {
 		&value,
 		move |doc| {
 			let step = minus.get();
-			super::defer(doc, move |app| step_font(app, Command::FontDown, step));
+			super::defer(doc, move |app| step_font(app, Command::FontDown, step, target));
 		},
 		move |doc| {
 			let step = plus.get();
-			super::defer(doc, move |app| step_font(app, Command::FontUp, step));
+			super::defer(doc, move |app| step_font(app, Command::FontUp, step, target));
 		},
 	);
 	parts.set(Some(step));
@@ -411,8 +412,18 @@ fn step_value(app: &Tern) -> (String, bool, bool) {
 
 /// Runs `command` (Increase or Decrease font size) from stepper `step`,
 /// showing the new size.
-fn step_font(app: &mut Tern, command: Command, step: Option<phone_sheet::Stepper>) {
-	command.run(app);
+fn step_font(
+	app: &mut Tern,
+	command: Command,
+	step: Option<phone_sheet::Stepper>,
+	target: (Option<u64>, super::zoom::SizeTarget),
+) {
+	// A hardware shortcut can change panes without dismissing this sheet.
+	if target != (app.session.focus_id(), super::zoom::size_target(app)) {
+		phone_sheet::close(app);
+		return;
+	}
+	command.run_with_target(app, Some(target.1));
 	let (value, min, max) = step_value(app);
 	touch::haptic(
 		app,
