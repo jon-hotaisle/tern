@@ -504,12 +504,16 @@ impl Fingers {
 		centroid: impl FnOnce() -> DVec2,
 	) -> Option<(ScrollPhase, DVec2)> {
 		if count != 3 || canceled {
-			self.suppressed = false;
+			let suppressed = std::mem::take(&mut self.suppressed);
 			if !self.coasting && (count < 2 || canceled) {
 				self.scrolling = false;
 			}
-			self.last.take()?;
-			let phase = if canceled || count > 3 {
+			// Mark the actual lift, even if a page already interrupted the
+			// swipe. AppKit's discrete repeat follows lift, not interruption.
+			if self.last.take().is_none() && !suppressed {
+				return None;
+			}
+			let phase = if suppressed || canceled || count > 3 {
 				ScrollPhase::Canceled
 			} else {
 				ScrollPhase::Ended
@@ -520,11 +524,10 @@ impl Fingers {
 			return None;
 		}
 		if self.scrolling || dragging {
-			// Report even a trio suppressed from the start. The document
-			// swallows AppKit's discrete repeat exactly once on cancellation.
 			self.suppressed = true;
-			self.last = None;
-			return Some((ScrollPhase::Canceled, DVec2::ZERO));
+			return self
+				.interrupt()
+				.then_some((ScrollPhase::Canceled, DVec2::ZERO));
 		}
 		let at = centroid();
 		let Some(last) = self.last.replace(at) else {
@@ -857,7 +860,7 @@ define_class!(
 		fn swipe_with_event(&self, event: &NSEvent) {
 			// AppKit may follow raw touches with a discrete swipe.
 			let fingers = self.ivars().fingers.get();
-			if (!fingers.scrolling || fingers.suppressed)
+			if !fingers.suppressed
 				&& let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) {
 				self.dispatch_ns(event, Event::Swipe { pos: self.event_pos(event), direction });
 			}
@@ -3257,22 +3260,22 @@ mod tests {
 		// contact appear and move well past the tab preview threshold.
 		assert!(!fingers.page_wheel(Began, ScrollPhase::None, true));
 		assert_eq!(touch(&mut fingers, 2, 0.0), None);
-		assert_eq!(touch(&mut fingers, 3, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
+		assert_eq!(touch(&mut fingers, 3, 0.0), None);
 		assert!(!fingers.page_wheel(Changed, ScrollPhase::None, true));
 		assert_eq!(touch(&mut fingers, 3, 90.0), None);
 		assert!(!fingers.page_wheel(Ended, ScrollPhase::None, false));
 		assert_eq!(touch(&mut fingers, 3, 150.0), None);
-		assert_eq!(touch(&mut fingers, 0, 0.0), None);
+		assert_eq!(touch(&mut fingers, 0, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
 		// A quick upward flick coasts with no finger phase. Another
 		// contact mustn't pull the tab strip down between wheel events.
 		assert!(!fingers.page_wheel(ScrollPhase::None, Began, true));
 		assert_eq!(touch(&mut fingers, 1, 0.0), None);
-		assert_eq!(touch(&mut fingers, 3, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
+		assert_eq!(touch(&mut fingers, 3, 0.0), None);
 		assert!(!fingers.page_wheel(ScrollPhase::None, Changed, true));
 		assert_eq!(touch(&mut fingers, 3, 150.0), None);
 		assert!(!fingers.page_wheel(ScrollPhase::None, Ended, false));
 		assert_eq!(touch(&mut fingers, 3, 200.0), None);
-		assert_eq!(touch(&mut fingers, 0, 0.0), None);
+		assert_eq!(touch(&mut fingers, 0, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
 		// A fresh, intentional three-finger gesture works again.
 		assert_eq!(touch(&mut fingers, 3, 0.0), Some((Began, DVec2::ZERO)));
 		assert_eq!(touch(&mut fingers, 3, 90.0), Some((Changed, DVec2::new(0.0, 90.0))));
@@ -3290,7 +3293,10 @@ mod tests {
 		assert!(!fingers.page_wheel(ScrollPhase::Changed, ScrollPhase::None, true));
 		assert!(!fingers.page_wheel(ScrollPhase::Canceled, ScrollPhase::None, false));
 		assert_eq!(touch(&mut fingers), None);
-		assert_eq!(fingers.step(0, false, false, || unreachable!()), None);
+		assert_eq!(
+			fingers.step(0, false, false, || unreachable!()),
+			Some((ScrollPhase::Canceled, DVec2::ZERO))
+		);
 		assert_eq!(touch(&mut fingers), Some((ScrollPhase::Began, DVec2::ZERO)));
 		assert_eq!(
 			fingers.step(3, false, true, || unreachable!()),
@@ -3310,7 +3316,10 @@ mod tests {
 			);
 			assert!(fingers.page_wheel(phase, ScrollPhase::None, true));
 			assert_eq!(fingers.step(3, false, false, || DVec2::new(0.0, 130.0)), None);
-			assert_eq!(fingers.step(2, false, false, || unreachable!()), None);
+			assert_eq!(
+				fingers.step(2, false, false, || unreachable!()),
+				Some((ScrollPhase::Canceled, DVec2::ZERO))
+			);
 
 			// In the opposite order the zero-delta wheel start is enough:
 			// by the time lift arrives the host knows the page took over.
@@ -3319,7 +3328,10 @@ mod tests {
 				Some((ScrollPhase::Began, DVec2::ZERO))
 			);
 			assert!(fingers.page_wheel(ScrollPhase::Began, ScrollPhase::None, false));
-			assert_eq!(fingers.step(0, false, false, || unreachable!()), None);
+			assert_eq!(
+				fingers.step(0, false, false, || unreachable!()),
+				Some((ScrollPhase::Canceled, DVec2::ZERO))
+			);
 			assert!(!fingers.page_wheel(phase, ScrollPhase::None, true));
 		}
 	}

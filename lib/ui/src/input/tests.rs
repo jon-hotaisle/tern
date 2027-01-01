@@ -5319,9 +5319,13 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 		if claimed {
 			send(&mut app, fingers(0.0, 0.0, Began), Some(item));
 			send(&mut app, fingers(0.0, 60.0, Changed), Some(item));
+			send(&mut app, fingers(0.0, 0.0, Canceled), Some(item));
+			app.ui.update(app.ui.now + 1000.0);
 		}
-		send(&mut app, fingers(0.0, 0.0, Canceled), Some(item));
 		app.log.clear();
+		// Lift after the sustained page scroll must not notify the
+		// claimant twice, even when the interruption was long ago.
+		send(&mut app, fingers(0.0, 0.0, Canceled), Some(item));
 		let swipe =
 			InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Down };
 		send(&mut app, swipe.clone(), Some(item));
