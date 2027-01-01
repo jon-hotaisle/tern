@@ -1570,6 +1570,29 @@ mod tests {
 	}
 
 	#[test]
+	fn a_numbered_switch_and_phone_search_target_the_new_browser() {
+		use super::super::{keymap, keys, palette};
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		app.session.select_tab(0);
+		app.render();
+		app.ui.update(1000.0);
+		Command::FocusTabs.run(&mut app);
+		keys::run(&mut app, keymap::Action::LastTab);
+		assert_eq!(app.session.focus_id(), Some(id));
+		Command::FontUp.run(&mut app);
+		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.1);
+		palette::prepare(&mut app);
+		let down = palette::find(&mut app, palette::Scope::Commands, "zoom")
+			.into_iter()
+			.find(|row| row.command() == Some(Command::FontDown))
+			.expect("page zoom command");
+		palette::run_found(&mut app, &down, "zoom");
+		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.0);
+	}
+
+	#[test]
 	fn clicking_the_page_returns_size_commands_from_files_but_autofocus_does_not() {
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);

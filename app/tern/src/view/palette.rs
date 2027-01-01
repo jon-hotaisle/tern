@@ -841,7 +841,9 @@ impl PaletteSource for Source {
 					} else {
 						None
 					};
-					crate::view::defer(doc, move |app| choose_action(app, action, how));
+					crate::view::defer(doc, move |app| {
+						choose_action(app, action, how, Some(app.palette.size_target));
+					});
 				})
 				.after(item.after);
 				row.group.clone_from(&item.group);
@@ -2651,7 +2653,9 @@ pub const fn files_found(app: &Tern) -> usize {
 pub fn run_found(app: &mut Tern, found: &Found, query: &str) {
 	let input = app.palette.controller().input;
 	app.ui.set_input_value(input, query);
-	choose_action(app, found.action, None);
+	// The phone drawer is not a palette session. It has already closed,
+	// so commands can use their normal target.
+	choose_action(app, found.action, None, None);
 }
 
 /// Refreshes the source without changing the scroll position.
@@ -3061,7 +3065,12 @@ fn presses(ev: &Event, spelled: &str) -> bool {
 }
 
 /// Runs an app-specific source action with the requested file placement.
-fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
+fn choose_action(
+	app: &mut Tern,
+	action: Action,
+	how: Option<Where>,
+	target: Option<super::zoom::SizeTarget>,
+) {
 	if let Action::OpenFile(n, _) | Action::Hit(n) | Action::WorkspaceSym(n) = action {
 		let split = matches!(action, Action::OpenFile(_, true));
 		let Some((file, line, col)) = app.palette.targets.borrow().get(n).cloned() else {
@@ -3137,7 +3146,7 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 				}
 			}
 		},
-		Action::Run(command) => command.run_with_target(app, Some(app.palette.size_target)),
+		Action::Run(command) => command.run_with_target(app, target),
 		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
 		Action::Board(chord) => super::board::run_chord(app, chord),

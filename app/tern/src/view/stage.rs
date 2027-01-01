@@ -5036,6 +5036,11 @@ pub fn focus_grid(app: &mut Tern) {
 	if let Some(focus) = registered {
 		focus(app, id);
 	}
+	// A native page has no grid to take focus from the previous tab's
+	// button when a numbered shortcut selects this pane.
+	if super::browser::focused(app) && super::tabbar::keyed_on_chrome(app) {
+		app.ui.blur();
+	}
 	let Tern { ui, stage, .. } = app;
 	if registered.is_none()
 		&& let Some(handle) = stage.grid_handle(id)
