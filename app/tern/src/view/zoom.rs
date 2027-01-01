@@ -183,6 +183,11 @@ pub(super) fn step_font(app: &mut Tern, by: Option<i16>, target: Option<SizeTarg
 		{
 			let next = by.map_or(1.0, |step| page_sized(page.zoom + f32::from(step) / 10.0));
 			app.session.set_page_zoom(pane.id, next);
+			// Typing in the palette makes a mouse-clicked opener keyboard
+			// focused on restore. Keep repeated size keys with the page.
+			if super::tabbar::chrome_has_keys(app) {
+				app.ui.blur();
+			}
 		}
 		return;
 	}
