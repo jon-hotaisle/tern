@@ -500,7 +500,18 @@ impl Fingers {
 		Some(pos)
 	}
 
-	fn repeats_lift(&mut self, at: f64) -> bool {
+	fn repeats_lift(&mut self, at: f64, direction: crate::SwipeDirection) -> bool {
+		// A mouse utility can also send swipeWithEvent: for Back or
+		// Forward. Don't consume it for a vertical trackpad gesture.
+		let DVec2 { x, y } = self.travel;
+		let raw = if x.abs() > y.abs() {
+			swipe_direction(-x, 0.0)
+		} else {
+			swipe_direction(0.0, -y)
+		};
+		if raw.is_some_and(|raw| raw != direction) {
+			return false;
+		}
 		self.suppressed
 			|| self.lift.is_some()
 			|| self.repeat.take().is_some_and(|lift| {
@@ -580,13 +591,14 @@ impl Fingers {
 			} else {
 				ScrollPhase::Ended
 			};
-			let travel = std::mem::take(&mut self.travel);
+			let travel = self.travel;
 			return Some((phase, if suppressed { travel } else { DVec2::ZERO }));
 		}
 		let at = centroid();
 		let last = self.last.replace(at);
 		if last.is_none() {
 			self.repeat = None;
+			self.travel = DVec2::ZERO;
 		}
 		let delta = at - last.unwrap_or(at);
 		self.travel += delta;
@@ -925,10 +937,12 @@ define_class!(
 		fn swipe_with_event(&self, event: &NSEvent) {
 			// AppKit may follow raw touches with a discrete swipe.
 			let mut fingers = self.ivars().fingers.get();
-			let repeat = fingers.repeats_lift(event.timestamp());
+			let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) else {
+				return;
+			};
+			let repeat = fingers.repeats_lift(event.timestamp(), direction);
 			self.ivars().fingers.set(fingers);
-			if !repeat
-				&& let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) {
+			if !repeat {
 				self.dispatch_ns(event, Event::Swipe { pos: self.event_pos(event), direction });
 			}
 		}
@@ -3466,7 +3480,8 @@ mod tests {
 			};
 			swipe(&mut fingers, 1.0);
 			assert!(fingers.page_wheel(1, wheel, ScrollPhase::None, true));
-			assert!(fingers.repeats_lift(1.001));
+			assert!(!fingers.repeats_lift(1.001, crate::SwipeDirection::Right));
+			assert!(fingers.repeats_lift(1.002, crate::SwipeDirection::Down));
 			assert_eq!(fingers.finish_lift(1.0), None);
 			fingers.page_wheel(1, Ended, ScrollPhase::None, false);
 			swipe(&mut fingers, 2.0);
@@ -3487,8 +3502,8 @@ mod tests {
 			}
 			let (phase, _) = fingers.step(0, false, false, || unreachable!()).unwrap();
 			assert!(!fingers.lift_over_page(phase, 1.0, Vec2::ZERO));
-			assert!(fingers.repeats_lift(1.002));
-			assert!(!fingers.repeats_lift(1.004));
+			assert!(fingers.repeats_lift(1.002, crate::SwipeDirection::Down));
+			assert!(!fingers.repeats_lift(1.004, crate::SwipeDirection::Down));
 			assert_eq!(
 				fingers.step(3, false, false, || DVec2::ZERO),
 				Some((ScrollPhase::Began, DVec2::ZERO))
