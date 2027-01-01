@@ -1294,6 +1294,20 @@ impl BrowserView {
 		self.drag.is_some()
 	}
 
+	/// Release the insertion marker even when removal of the source means
+	/// the strip will never see the pointer lift.
+	pub fn clear_tab_drag(&mut self, ui: &mut Document) {
+		let Some(drag) = self.drag.take() else { return };
+		ui.remove_class(self.strip, "transferring");
+		if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
+			mark_drop(ui, old, false);
+		}
+		if let Some(tab) = self.view_of(drag.key) {
+			ui.remove_class(tab.head, "drag");
+			ui.style(tab.head).clear(P::Transform);
+		}
+	}
+
 	/// Lets tabs move between this view and other views that allow it.
 	/// A tab dragged off the strip onto another view goes there
 	/// ([`BrowserAction::Transfer`]).
@@ -1518,6 +1532,12 @@ impl BrowserView {
 	/// there goes with its web view, a new one mounts, and a page sent
 	/// somewhere draws its address's kept still until its first frame.
 	fn render(&mut self, ui: &mut Document, old: &Tabs) {
+		if self
+			.drag
+			.is_some_and(|drag| self.tabs.get(drag.key).is_none())
+		{
+			self.clear_tab_drag(ui);
+		}
 		let tabs = &self.tabs;
 		for gone in self.views.extract_if(.., |t| tabs.get(t.key).is_none()) {
 			gone.close(ui);
@@ -2616,19 +2636,13 @@ pub fn cancel_tab_drag(doc: &mut Document) -> bool {
 /// into its place.
 fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 	let action = with_view(doc, root, |ui, view| {
-		let drag = view.drag.take()?;
+		let drag = view.drag?;
 		// Hit-test while the gap is still visible. Removing its marker
 		// can scroll the destination back underneath the pointer.
 		let landing = ev
 			.filter(|_| view.transfers == TabTransfers::Both && drag.arm.active())
 			.and_then(|ev| destination(ui, root, ev));
-		ui.remove_class(view.strip, "transferring");
-		if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
-			mark_drop(ui, old, false);
-		}
-		let tab = view.views.iter().find(|t| t.key == drag.key)?;
-		ui.remove_class(tab.head, "drag");
-		ui.style(tab.head).clear(P::Transform);
+		view.clear_tab_drag(ui);
 		if ev.is_none() {
 			let origin = drag.origin.min(view.tabs.len() - 1);
 			if view.tabs.index(drag.key)? == origin {

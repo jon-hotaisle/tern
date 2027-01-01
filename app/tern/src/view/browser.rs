@@ -691,7 +691,10 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 	detach:  Some(|app, id| {
 		let Tern { ui, stage, .. } = app;
 		if let Some(&web) = stage.registered::<Browser>(id) {
-			web.with(ui, |ui, view| view.keep_still(ui));
+			web.with(ui, |ui, view| {
+				view.clear_tab_drag(ui);
+				view.keep_still(ui);
+			});
 		}
 	}),
 	focus:   None,
@@ -1816,9 +1819,18 @@ mod tests {
 	fn a_lower_tab_or_grip_can_drop_on_the_page_of_a_tabbed_browser_above() {
 		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
 
-		for (grip, shift, cancel) in
-			[(false, false, false), (true, false, false), (true, true, false), (false, false, true)]
-		{
+		#[derive(Clone, Copy)]
+		enum Action {
+			Tab,
+			Grip,
+			Swap,
+			Cancel,
+			Close,
+		}
+		use Action::*;
+		for action in [Tab, Grip, Swap, Cancel, Close] {
+			let grip = matches!(action, Grip | Swap);
+			let shift = matches!(action, Swap);
 			let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 			app.ui.set_viewport(960.0, 1100.0, 1.0);
 			let to = app.session.new_browser("https://a.example/", Where::Tab);
@@ -1854,7 +1866,15 @@ mod tests {
 			input(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
 			let plus = part(&app.ui, dst.root(), ".kit-web-new").unwrap();
 			assert_eq!(app.ui.has_class(plus, "drop-before"), !shift);
-			if cancel {
+			if matches!(action, Close) {
+				app.session.close_pane(from);
+				app.render();
+				app.ui.update(2000.0);
+				assert!(!app.ui.has_class(plus, "drop-before"));
+				assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 2);
+				continue;
+			}
+			if matches!(action, Cancel) {
 				input(&mut app, InputEvent::KeyDown {
 					key: stencil_ui::Key::Escape,
 					mods,
@@ -1866,7 +1886,7 @@ mod tests {
 			input(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
 			assert!(!app.ui.has_class(plus, "drop-before"));
 			let tabs = app.session.pane(to).unwrap().tabs().unwrap();
-			if cancel {
+			if matches!(action, Cancel) {
 				assert_eq!(tabs.len(), 2);
 				assert!(app.session.pane(from).is_some());
 			} else if shift {
