@@ -894,6 +894,9 @@ define_class!(
 
 		#[unsafe(method(scrollWheel:))]
 		fn scroll_wheel(&self, event: &NSEvent) {
+			if let Some(view) = self.ivars().target.view() {
+				view.page_wheel(event);
+			}
 			let Some(web) = self.web() else {
 				return;
 			};

@@ -341,6 +341,15 @@ define_class!(
 			let () = unsafe { msg_send![super(self), draggingExited: info] };
 		}
 
+		#[unsafe(method(scrollWheel:))]
+		fn scroll_wheel(&self, event: &NSEvent) {
+			if let Some(view) = self.ivars().view() {
+				view.page_wheel(event);
+			}
+			// SAFETY: forward the original selector and event to WKWebView once.
+			let () = unsafe { msg_send![super(self), scrollWheel: event] };
+		}
+
 		#[unsafe(method(performDragOperation:))]
 		fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
 			if let Some(view) = self.ivars().view() {

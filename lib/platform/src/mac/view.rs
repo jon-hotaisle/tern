@@ -60,7 +60,7 @@ use super::{
 use crate::Tray;
 use crate::{
 	App, Chrome, Cursor, DRect, DSize, DVec2, Decorations, DragData, DragOps, DropOp, EditCommand,
-	Event, FrameTime, Image, Key, Menu, Modifiers, Pointer, PointerButton, Vec2,
+	Event, FrameTime, Image, Key, Menu, Modifiers, Pointer, PointerButton, ScrollPhase, Vec2,
 	input::utf16_to_byte,
 };
 
@@ -452,18 +452,75 @@ pub struct ViewIvars {
 	first_mouse: Cell<Option<isize>>,
 }
 
-/// Three fingers on the trackpad, as [`StencilView::track_fingers`] follows
-/// them.
-#[derive(Clone, Copy)]
-enum Fingers {
-	/// Not three fingers.
-	Idle,
-	/// A swipe: their centroid at the last step (normalized trackpad
-	/// coordinates, y up).
-	Swiping(NSPoint),
-	/// Moving the pointer with a button down (Accessibility's three-finger
-	/// drag): no swipe until they stop being three.
-	Dragging,
+/// AppKit can send the raw touches to the parent while a native page
+/// receives the scroll wheel. Only one of them may drive a gesture.
+#[derive(Clone, Copy, Default)]
+struct Fingers {
+	/// The last three-touch centroid (trackpad points, y down).
+	last:       Option<DVec2>,
+	/// A page owns the trackpad scroll, including the flick's momentum.
+	scrolling:  bool,
+	/// This trio already scrolled or dragged, even if the wheel ended first.
+	suppressed: bool,
+}
+
+impl Fingers {
+	/// Whether an outstanding swipe needs a cancellation.
+	fn interrupt(&mut self) -> bool {
+		let cancel = self.last.take().is_some();
+		self.suppressed |= cancel;
+		cancel
+	}
+
+	#[cfg(feature = "webview")]
+	fn page_wheel(&mut self, phase: ScrollPhase, momentum: ScrollPhase, moved: bool) -> bool {
+		// The first coasting step may arrive without the fingers' end. A
+		// fast flick can also carry the last motion on the end itself.
+		let step = if phase == ScrollPhase::None {
+			momentum
+		} else {
+			phase
+		};
+		self.scrolling = match step {
+			ScrollPhase::Began => moved || momentum == ScrollPhase::Began,
+			ScrollPhase::Changed => self.scrolling || moved,
+			_ => false,
+		};
+		(self.scrolling || (moved && step == ScrollPhase::Ended)) && self.interrupt()
+	}
+
+	fn step(
+		&mut self,
+		count: usize,
+		canceled: bool,
+		dragging: bool,
+		centroid: impl FnOnce() -> DVec2,
+	) -> Option<(ScrollPhase, DVec2)> {
+		if count != 3 || canceled {
+			self.suppressed = false;
+			if count < 2 || canceled {
+				self.scrolling = false;
+			}
+			self.last.take()?;
+			let phase = if canceled || count > 3 {
+				ScrollPhase::Canceled
+			} else {
+				ScrollPhase::Ended
+			};
+			return Some((phase, DVec2::ZERO));
+		}
+		if self.scrolling || dragging || self.suppressed {
+			self.suppressed = true;
+			return self
+				.interrupt()
+				.then_some((ScrollPhase::Canceled, DVec2::ZERO));
+		}
+		let at = centroid();
+		let Some(last) = self.last.replace(at) else {
+			return Some((ScrollPhase::Began, DVec2::ZERO));
+		};
+		(at != last).then_some((ScrollPhase::Changed, at - last))
+	}
 }
 
 impl ViewIvars {
@@ -537,7 +594,7 @@ impl ViewIvars {
 			accessibility: Accessibility::new(),
 			drop_target: DropTarget::new(),
 			drag_source: Cell::new(None),
-			fingers: Cell::new(Fingers::Idle),
+			fingers: Cell::default(),
 			click_activates_window: Cell::new(true),
 			first_mouse: Cell::new(None),
 		}
@@ -787,7 +844,10 @@ define_class!(
 
 		#[unsafe(method(swipeWithEvent:))]
 		fn swipe_with_event(&self, event: &NSEvent) {
-			if let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) {
+			// AppKit may follow raw touches with a discrete swipe.
+			let fingers = self.ivars().fingers.get();
+			if !fingers.scrolling && !fingers.suppressed
+				&& let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) {
 				self.dispatch_ns(event, Event::Swipe { pos: self.event_pos(event), direction });
 			}
 		}
@@ -2876,6 +2936,9 @@ impl StencilView {
 		if !iv.attached.get() {
 			return false;
 		}
+		if matches!(event, Event::WindowFocus(false)) {
+			iv.fingers.set(Fingers::default());
+		}
 		let taken = iv.client.borrow_mut().take();
 		let Some(mut client) = taken else {
 			iv.queued.borrow_mut().push(Queued::Event(event));
@@ -2936,8 +2999,6 @@ impl StencilView {
 	/// presses the left button), so no swipe starts or goes on; see
 	/// [`pointer_dragging`](Self::pointer_dragging).
 	fn track_fingers(&self, event: &NSEvent, canceled: bool) {
-		/// Fingers the gesture follows.
-		const FINGERS: usize = 3;
 		let iv = self.ivars();
 		let touching = event.touchesMatchingPhase_inView(NSTouchPhase::Touching, Some(self));
 		let touches: Vec<Retained<NSTouch>> = touching
@@ -2945,62 +3006,51 @@ impl StencilView {
 			.iter()
 			.filter(|t| !t.isResting())
 			.collect();
-		let pos = self.event_pos(event);
-		let tracked = iv.fingers.get();
-		if touches.len() != FINGERS || canceled {
-			iv.fingers.set(Fingers::Idle);
-			if matches!(tracked, Fingers::Swiping(_)) {
-				let phase = if canceled || touches.len() > FINGERS {
-					crate::ScrollPhase::Canceled
-				} else {
-					crate::ScrollPhase::Ended
-				};
-				self.dispatch_ns(event, Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase });
-			}
-			return;
-		}
-		if matches!(tracked, Fingers::Dragging) {
-			return;
-		}
-		if NSEvent::pressedMouseButtons() != 0 {
-			self.pointer_dragging(event);
-			iv.fingers.set(Fingers::Dragging);
-			return;
-		}
-		#[expect(clippy::cast_precision_loss, reason = "three fingers")]
-		let n = FINGERS as f64;
-		let centroid = touches.iter().fold(NSPoint::new(0.0, 0.0), |sum, t| {
-			let p = t.normalizedPosition();
-			NSPoint::new(sum.x + p.x / n, sum.y + p.y / n)
+		let mut fingers = iv.fingers.get();
+		let step = fingers.step(touches.len(), canceled, NSEvent::pressedMouseButtons() != 0, || {
+			let size = touches[0].deviceSize();
+			let sum = touches.iter().fold(DVec2::ZERO, |sum, t| {
+				let p = t.normalizedPosition();
+				sum + DVec2::new(p.x, -p.y)
+			});
+			DVec2::new(sum.x * size.width / 3.0, sum.y * size.height / 3.0)
 		});
-		iv.fingers.set(Fingers::Swiping(centroid));
-		let finger_swipe = match tracked {
-			Fingers::Swiping(last) => {
-				let size = touches[0].deviceSize();
-				let (dx, dy) =
-					((centroid.x - last.x) * size.width, (last.y - centroid.y) * size.height);
-				if dx == 0.0 && dy == 0.0 {
-					return;
-				}
-				Event::FingerSwipe { pos, dx, dy, phase: crate::ScrollPhase::Changed }
-			},
-			Fingers::Idle | Fingers::Dragging => {
-				Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase: crate::ScrollPhase::Began }
-			},
-		};
-		self.dispatch_ns(event, finger_swipe);
+		iv.fingers.set(fingers);
+		if let Some((phase, delta)) = step {
+			let pos = self.event_pos(event);
+			self.dispatch_ns(event, Event::FingerSwipe { pos, dx: delta.x, dy: delta.y, phase });
+		}
+	}
+
+	/// Unlike a wheel sent to this view, a page wheel never passes through
+	/// the document's swipe arbitration. Observe it without scrolling the host.
+	#[cfg(feature = "webview")]
+	pub(super) fn page_wheel(&self, event: &NSEvent) {
+		let phase = scroll_phase(event.phase());
+		let moved = event.hasPreciseScrollingDeltas()
+			&& (event.scrollingDeltaX() != 0.0 || event.scrollingDeltaY() != 0.0);
+		let mut fingers = self.ivars().fingers.get();
+		let cancel = fingers.page_wheel(phase, scroll_phase(event.momentumPhase()), moved);
+		self.ivars().fingers.set(fingers);
+		if cancel {
+			self.cancel_fingers(event);
+		}
+	}
+
+	fn cancel_fingers(&self, event: &NSEvent) {
+		let pos = self.event_pos(event);
+		let phase = ScrollPhase::Canceled;
+		self.dispatch_ns(event, Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase });
 	}
 
 	/// A mouse button is down (`event`): three fingers swiping on the
 	/// trackpad move the pointer instead (three-finger drag), so their swipe
 	/// ends `Canceled` and none starts until they stop being three.
 	fn pointer_dragging(&self, event: &NSEvent) {
-		let iv = self.ivars();
-		if matches!(iv.fingers.get(), Fingers::Swiping(_)) {
-			iv.fingers.set(Fingers::Dragging);
-			let pos = self.event_pos(event);
-			let phase = crate::ScrollPhase::Canceled;
-			self.dispatch_ns(event, Event::FingerSwipe { pos, dx: 0.0, dy: 0.0, phase });
+		let mut fingers = self.ivars().fingers.get();
+		if fingers.interrupt() {
+			self.ivars().fingers.set(fingers);
+			self.cancel_fingers(event);
 		}
 	}
 
@@ -3178,6 +3228,71 @@ mod tests {
 	thread_local! {
 		static FRAME_PENDING: Cell<bool> = const { Cell::new(false) };
 		static DELIVERED_INTERVAL: Cell<Option<f64>> = const { Cell::new(None) };
+	}
+
+	#[cfg(feature = "webview")]
+	#[test]
+	fn a_page_scroll_and_a_resting_finger_never_move_the_window() {
+		use ScrollPhase::{Began, Changed, Ended};
+
+		let mut fingers = Fingers::default();
+		let touch = |f: &mut Fingers, n, y| f.step(n, false, false, || DVec2::new(0.0, y));
+		// The wheel goes only to the page. The parent still sees a third
+		// contact appear and move well past the tab preview threshold.
+		assert!(!fingers.page_wheel(Began, ScrollPhase::None, true));
+		assert_eq!(touch(&mut fingers, 2, 0.0), None);
+		assert_eq!(touch(&mut fingers, 3, 0.0), None);
+		assert!(!fingers.page_wheel(Changed, ScrollPhase::None, true));
+		assert_eq!(touch(&mut fingers, 3, 90.0), None);
+		assert!(!fingers.page_wheel(Ended, ScrollPhase::None, false));
+		assert_eq!(touch(&mut fingers, 3, 150.0), None);
+		assert_eq!(touch(&mut fingers, 0, 0.0), None);
+		// A quick upward flick coasts with no finger phase. Another
+		// contact mustn't pull the tab strip down between wheel events.
+		assert!(!fingers.page_wheel(ScrollPhase::None, Began, true));
+		assert_eq!(touch(&mut fingers, 3, 0.0), None);
+		assert!(!fingers.page_wheel(ScrollPhase::None, Changed, true));
+		assert_eq!(touch(&mut fingers, 3, 150.0), None);
+		assert!(!fingers.page_wheel(ScrollPhase::None, Ended, false));
+		assert_eq!(touch(&mut fingers, 3, 200.0), None);
+		assert_eq!(touch(&mut fingers, 0, 0.0), None);
+		// A fresh, intentional three-finger gesture works again.
+		assert_eq!(touch(&mut fingers, 3, 0.0), Some((Began, DVec2::ZERO)));
+		assert_eq!(touch(&mut fingers, 3, 90.0), Some((Changed, DVec2::new(0.0, 90.0))));
+		assert_eq!(touch(&mut fingers, 2, 0.0), Some((Ended, DVec2::ZERO)));
+	}
+
+	#[cfg(feature = "webview")]
+	#[test]
+	fn late_page_scroll_cancels_the_swipe_once_and_cannot_restart_it() {
+		let mut fingers = Fingers::default();
+		let touch = |f: &mut Fingers| f.step(3, false, false, || DVec2::ZERO);
+		assert_eq!(touch(&mut fingers), Some((ScrollPhase::Began, DVec2::ZERO)));
+		assert!(!fingers.page_wheel(ScrollPhase::Began, ScrollPhase::None, false));
+		assert!(fingers.page_wheel(ScrollPhase::Changed, ScrollPhase::None, true));
+		assert!(!fingers.page_wheel(ScrollPhase::Changed, ScrollPhase::None, true));
+		assert!(!fingers.page_wheel(ScrollPhase::Canceled, ScrollPhase::None, false));
+		assert_eq!(touch(&mut fingers), None);
+		assert_eq!(fingers.step(0, false, false, || unreachable!()), None);
+		assert_eq!(touch(&mut fingers), Some((ScrollPhase::Began, DVec2::ZERO)));
+		assert_eq!(
+			fingers.step(3, false, true, || unreachable!()),
+			Some((ScrollPhase::Canceled, DVec2::ZERO))
+		);
+		assert_eq!(touch(&mut fingers), None);
+	}
+
+	#[cfg(feature = "webview")]
+	#[test]
+	fn a_flick_reported_only_on_lift_cancels_the_pending_swipe() {
+		let mut fingers = Fingers::default();
+		assert_eq!(
+			fingers.step(3, false, false, || DVec2::ZERO),
+			Some((ScrollPhase::Began, DVec2::ZERO))
+		);
+		assert!(fingers.page_wheel(ScrollPhase::Ended, ScrollPhase::None, true));
+		assert_eq!(fingers.step(3, false, false, || DVec2::new(0.0, 130.0)), None);
+		assert_eq!(fingers.step(2, false, false, || unreachable!()), None);
 	}
 
 	/// A screen block asks for full screen while another window's transition
