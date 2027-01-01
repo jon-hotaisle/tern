@@ -342,7 +342,10 @@ fn transfers(app: &Tern, id: u64) -> bool {
 			panes.iter().any(|&(p, _)| p == id)
 				&& (panes.iter().any(|&(p, _)| {
 					p != id && app.stage.registered::<Browser>(p).is_some() && !app.automation.drives(p)
-				}) || app.pane_drag.dragging().and_then(|d| d.pane())
+				}) || app
+					.pane_drag
+					.dragging()
+					.and_then(|d| d.pane())
 					.is_some_and(|from| accepts_group(app, from, id)))
 		})
 }
@@ -1584,6 +1587,7 @@ mod tests {
 	#[test]
 	fn a_grip_drag_can_join_a_single_browser_in_another_tern_tab() {
 		use stencil_ui::{DragOps, InputEvent, Modifiers};
+
 		use super::super::panedrag::{self, Dragged};
 
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
@@ -1591,7 +1595,9 @@ mod tests {
 		let to = app.session.new_browser("https://dest.example/", Where::Tab);
 		app.render();
 		app.ui.update(1000.0);
-		let from = app.session.new_browser("https://source.example/", Where::Tab);
+		let from = app
+			.session
+			.new_browser("https://source.example/", Where::Tab);
 		app.render();
 		app.ui.update(2000.0);
 		let page = web(&app, from).unwrap().page(&app.ui).unwrap();
@@ -1608,9 +1614,14 @@ mod tests {
 			let r = app.ui.rect(head).raw();
 			assert!(r.w > 0.0 && r.h > 0.0);
 			let (x, y) = (r.x + r.w / 4.0, r.center().y);
-			let data = DragData { text: Some(format!("{}{from}", panedrag::PAYLOAD)), ..Default::default() };
+			let data =
+				DragData { text: Some(format!("{}{from}", panedrag::PAYLOAD)), ..Default::default() };
 			app.ui.handle_input(InputEvent::DragEnter {
-				x, y, kinds: data.kinds(), allowed: DragOps::MOVE, mods: Modifiers::default(),
+				x,
+				y,
+				kinds: data.kinds(),
+				allowed: DragOps::MOVE,
+				mods: Modifiers::default(),
 			});
 			app.drain_deferred();
 			assert!(app.ui.has_class(head, "drop-before"));
@@ -1620,14 +1631,20 @@ mod tests {
 				assert!(app.ui.attr(strip, "hidden").is_some());
 				assert!(app.session.pane(from).is_some());
 			} else {
-				app.ui.handle_input(InputEvent::Drop { x, y, data, op: DropOp::Move });
+				app.ui
+					.handle_input(InputEvent::Drop { x, y, data, op: DropOp::Move });
 				app.drain_deferred();
 			}
 		}
 		assert!(app.session.pane(from).is_none());
 		let tabs = app.session.pane(to).unwrap().tabs().unwrap();
-		assert_eq!(tabs.iter().map(|(_, page)| page.url.as_str()).collect::<Vec<_>>(),
-			["https://source.example/", "https://dest.example/"]);
+		assert_eq!(
+			tabs
+				.iter()
+				.map(|(_, page)| page.url.as_str())
+				.collect::<Vec<_>>(),
+			["https://source.example/", "https://dest.example/"]
+		);
 		assert_eq!(dst.page(&app.ui), Some(page));
 		assert_eq!(app.session.focus_id(), Some(to));
 	}
