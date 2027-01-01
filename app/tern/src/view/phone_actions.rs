@@ -78,8 +78,29 @@ pub fn open(app: &mut Tern) {
 	});
 }
 
+/// Which pane and, for browsers, which page the sheet describes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ActionTarget(Option<u64>, Option<u64>);
+
+fn action_target(app: &Tern) -> ActionTarget {
+	let key = app
+		.session
+		.focused()
+		.and_then(|pane| pane.tabs())
+		.map(|tabs| tabs.shown_key());
+	ActionTarget(app.session.focus_id(), key)
+}
+
+/// A hardware shortcut can switch tabs underneath the actions sheet.
+pub(super) fn stale(app: &Tern, root: NodeId) -> bool {
+	app.ui
+		.state::<ActionTarget>(root)
+		.is_some_and(|target| *target != action_target(app))
+}
+
 /// Fills the sheet; `tab_named` when its header already names the tab.
 fn build(app: &mut Tern, parts: Parts, deck: Option<&Deck>, tab_named: bool) {
+	app.ui.set_state(parts.root, action_target(app));
 	if let Some(deck) = deck {
 		deck::mount(&mut app.ui, parts.lead, deck, None);
 	}
