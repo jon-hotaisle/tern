@@ -742,7 +742,9 @@ function hide() {
 function containsFixed(element) {
 	const s = getComputedStyle(element);
 	return s.transform !== 'none' || s.perspective !== 'none' ||
-		s.willChange.includes('transform') || /\b(layout|paint|strict|content)\b/.test(s.contain);
+		s.translate !== 'none' || s.rotate !== 'none' || s.scale !== 'none' ||
+		/\b(transform|translate|rotate|scale|perspective)\b/.test(s.willChange) ||
+		/\b(layout|paint|strict|content)\b/.test(s.contain);
 }
 function align() {
 	const bottom = bounds ? bounds.getBoundingClientRect().bottom - innerHeight : 0;
@@ -842,8 +844,9 @@ addEventListener('pointerover', hover, true);
 // A click can stay on the same link without navigating or crossing its edge.
 addEventListener('pointerup', hover, true);
 addEventListener('pointermove', event => {
-	// Boundary events between descendants of one shadow host stay inside it.
-	if (event.target.shadowRoot) hover(event);
+	// A history change can hide the strip without crossing a link edge.
+	// Boundary events inside a shadow host also stay inside it.
+	if (event.target.shadowRoot || (!active && event.target.closest('a,area'))) hover(event);
 	else if (active) place(event);
 }, true);
 for (const type of ['pointerout', 'pointerdown', 'pointercancel']) addEventListener(type, hide, true);
