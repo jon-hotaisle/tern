@@ -827,8 +827,11 @@ pub struct BrowserView {
 /// close a protected pane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TabTransfers {
+	/// Only reorder within this strip.
 	Off,
+	/// Show the strip for incoming tabs without allowing a drag out.
 	Receive,
+	/// Accept incoming tabs and let tabs move to another browser.
 	Both,
 }
 
