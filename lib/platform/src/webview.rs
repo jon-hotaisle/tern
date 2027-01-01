@@ -64,7 +64,8 @@ pub struct WebViewPolicy {
 	/// [`Host::inspect_webview`](crate::Host::inspect_webview) on macOS and
 	/// iOS, developer extras on Linux.
 	pub inspectable:      bool,
-	/// Show a desktop page's link destination while the pointer is over it.
+	/// Show hovered link destinations on desktop WebKit. WebView2 already
+	/// shows them in its native status bar.
 	pub link_preview:     bool,
 }
 
@@ -722,11 +723,12 @@ impl Default for WebViewLook {
 /// Keep the address inside the view and out of the page's text and search.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub const LINK_PREVIEW: &str = r"(() => {
-if (window !== window.top) return;
+if (window !== window.top || !(document instanceof HTMLDocument)) return;
 let strip, label, changes;
 function hide() {
-	if (!strip) return;
+	if (!changes) return;
 	changes.disconnect();
+	changes = null;
 	strip.remove();
 	removeEventListener('pointermove', place, true);
 	removeEventListener('pointerout', hide, true);
@@ -744,15 +746,21 @@ function place(event) {
 		label.style.borderRadius = right ? '5px 0 0' : '0 5px 0 0';
 	}
 }
+function address(link) {
+	return link.getAttribute('href') ?? (link instanceof SVGAElement ?
+		link.getAttributeNS('http://www.w3.org/1999/xlink', 'href') : null);
+}
 function show(event) {
 	if (!event.isTrusted || event.pointerType === 'touch' || event.buttons) return;
+	hide();
 	const link = event.composedPath().find(node => node instanceof HTMLAnchorElement ||
 		node instanceof HTMLAreaElement || node instanceof SVGAElement);
-	if (!link) return;
-	const href = link.getAttribute('href') ?? link.getAttributeNS('http://www.w3.org/1999/xlink', 'href');
+	if (!link || !link.isConnected) return;
+	const href = address(link);
 	if (href === null) return;
+	const base = link.baseURI;
 	let url;
-	try { url = new URL(href, link.baseURI); } catch { return; }
+	try { url = new URL(href, base); } catch { return; }
 	if (['javascript:', 'data:', 'blob:'].includes(url.protocol)) return;
 	url.username = url.password = '';
 	if (!strip) {
@@ -767,12 +775,17 @@ function show(event) {
 			text-overflow:ellipsis;direction:ltr;user-select:none;pointer-events:none;
 			outline:1px solid color-mix(in srgb,ButtonText 16%,transparent)`;
 		strip.attachShadow({mode:'closed'}).append(label);
-		changes = new MutationObserver(hide);
 	}
-	changes.observe(link, {attributeFilter:['href']});
 	label.textContent = url.href;
 	place(event);
-	document.documentElement.append(strip);
+	// Keep the body last and its children untouched, including on editable pages.
+	document.documentElement.prepend(strip);
+	// A link can change under a stationary pointer, including via a new <base>.
+	changes = new MutationObserver(() => {
+		if (!link.isConnected || link.baseURI !== base || address(link) !== href) hide();
+	});
+	changes.observe(link, {attributes:true});
+	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href']});
 	addEventListener('pointermove', place, true);
 	addEventListener('pointerout', hide, true);
 	addEventListener('pointerdown', hide, true);
@@ -781,6 +794,9 @@ addEventListener('pointerover', show, true);
 addEventListener('pointercancel', hide, true);
 addEventListener('blur', hide);
 addEventListener('pagehide', hide);
+addEventListener('popstate', hide);
+addEventListener('hashchange', hide);
+globalThis.navigation?.addEventListener('currententrychange', hide);
 document.addEventListener('visibilitychange', hide);
 })();";
 

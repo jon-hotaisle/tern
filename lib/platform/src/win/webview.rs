@@ -1648,16 +1648,10 @@ fn subscribe(
 		controller.add_LostFocus(&lost, &mut token)?;
 		controller.add_AcceleratorKeyPressed(&keys, &mut token)?;
 		web.add_WebMessageReceived(&message, &mut token)?;
-		let source = if crate::webview_policy().link_preview {
-			HSTRING::from(format!(
-				"{}\n{}",
-				crate::webview::SCROLL_SCRIPT,
-				crate::webview::LINK_PREVIEW
-			))
-		} else {
-			HSTRING::from(crate::webview::SCROLL_SCRIPT)
-		};
-		web.AddScriptToExecuteOnDocumentCreated(&source, &scroll_script)?;
+		web.AddScriptToExecuteOnDocumentCreated(
+			&HSTRING::from(crate::webview::SCROLL_SCRIPT),
+			&scroll_script,
+		)?;
 	}
 	Ok(())
 }
