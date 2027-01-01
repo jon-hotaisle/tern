@@ -123,7 +123,7 @@ pub(super) fn size_target(app: &Tern) -> SizeTarget {
 		&& !super::browser::content_overlay(app)
 		&& !super::files::has_focus(app)
 		&& !super::inspector_dock::has_focus(app)
-		&& !super::tabbar::keyed_on_chrome(app)
+		&& !super::tabbar::chrome_has_keys(app)
 		&& !app
 			.session
 			.focus_id()
@@ -173,14 +173,19 @@ pub fn font_size(app: &Tern) -> u16 {
 
 /// Steps the focused page by ten percentage points or the font by one pixel.
 /// Reset affects only the same target.
-pub fn step_font(app: &mut Tern, by: Option<i16>) {
-	if let Some((id, zoom)) = page_target(app) {
-		let next = by.map_or(1.0, |step| page_sized(zoom + f32::from(step) / 10.0));
-		app.session.set_page_zoom(id, next);
+pub(super) fn step_font(app: &mut Tern, by: Option<i16>, target: Option<SizeTarget>) {
+	let target = target.unwrap_or_else(|| size_target(app));
+	if target == SizeTarget::Page {
+		if let Some(pane) = app.session.focused()
+			&& let Some(page) = pane.page()
+		{
+			let next = by.map_or(1.0, |step| page_sized(page.zoom + f32::from(step) / 10.0));
+			app.session.set_page_zoom(pane.id, next);
+		}
 		return;
 	}
 	let s = &app.session.settings;
-	if size_target(app) == SizeTarget::Editor {
+	if target == SizeTarget::Editor {
 		let px = by.map_or(DEFAULT_FONT, |step| s.files.font_size.saturating_add_signed(step));
 		app.session.set_editor_font(px);
 	} else if let Some(step) = by {

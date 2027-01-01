@@ -1342,7 +1342,7 @@ fn panel_focused(app: &Tern) -> bool {
 		|| super::inspector_dock::has_focus(app)
 		|| super::prefs::has_focus(app)
 		|| super::stage::carly_focused(app)
-		|| super::tabbar::keyed_on_chrome(app)
+		|| super::tabbar::chrome_has_keys(app)
 }
 
 /// Whether one of Tern's overlays holds the keyboard over the stage, so no

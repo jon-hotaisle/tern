@@ -2197,6 +2197,12 @@ impl Command {
 
 	/// Runs the command and re-renders.
 	pub fn run(self, app: &mut Tern) {
+		self.run_with_target(app, None);
+	}
+
+	/// A palette click changes focus before the chosen command runs. Size
+	/// commands still act on the target their row advertised at open.
+	pub(super) fn run_with_target(self, app: &mut Tern, target: Option<super::zoom::SizeTarget>) {
 		let _span = tracing::trace_span!("ui_command", kind = self.id()).entered();
 		// A plugin's `tern.override` may take it over (its `cx:command` runs
 		// this built-in: the plugins are out of reach while it runs).
@@ -2642,9 +2648,9 @@ impl Command {
 					s.restart(id);
 				}
 			},
-			Self::FontUp => super::zoom::step_font(app, Some(1)),
-			Self::FontDown => super::zoom::step_font(app, Some(-1)),
-			Self::FontReset => super::zoom::step_font(app, None),
+			Self::FontUp => super::zoom::step_font(app, Some(1), target),
+			Self::FontDown => super::zoom::step_font(app, Some(-1), target),
+			Self::FontReset => super::zoom::step_font(app, None, target),
 			Self::Theme => {
 				palette::close(app);
 				theme_picker::open(app);

@@ -977,7 +977,7 @@ fn prepare_source(app: &mut Tern, query: &str) {
 			action,
 			Action::Run(Command::FontUp | Command::FontDown | Command::FontReset)
 		) {
-			// The deferred command must see the same size target as its row.
+			// Keep the opener available for repeated size shortcuts.
 			PaletteAfter::CloseRestore
 		} else {
 			PaletteAfter::CloseKeepFocus
@@ -3137,7 +3137,7 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 				}
 			}
 		},
-		Action::Run(command) => command.run(app),
+		Action::Run(command) => command.run_with_target(app, Some(app.palette.size_target)),
 		Action::Sqlite(chord) => super::sqlite::run_chord(app, chord),
 		Action::Notebook(chord) => super::notebook::run_chord(app, chord),
 		Action::Board(chord) => super::board::run_chord(app, chord),
