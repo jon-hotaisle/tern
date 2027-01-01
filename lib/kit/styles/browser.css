@@ -25,6 +25,8 @@
 		display: flex;
 		align-items: flex-end;
 		height: var(--kit-web-strip-h);
+		overflow-x: auto;
+		scrollbar-width: none;
 		padding: 0 10px;
 		background: var(--bg-2);
 		user-select: none;
@@ -40,7 +42,7 @@
 	.kit-web-tab {
 		position: relative;
 		flex: 0 1 232px;
-		min-width: 48px;
+		min-width: 84px;
 		height: 32px;
 		display: flex;
 		align-items: center;

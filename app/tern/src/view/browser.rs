@@ -1670,6 +1670,27 @@ mod tests {
 	}
 
 	#[test]
+	fn combining_long_strips_reveals_the_incoming_active_tab() {
+		let (mut app, from, to) = split_browsers();
+		for id in [from, to] {
+			for _ in 1..8 {
+				app.session.edit_tabs(id, TabEdit::New);
+			}
+		}
+		app.render();
+		app.ui.update(1500.0);
+		move_tabs(&mut app, from, None, to, 8);
+		app.ui.update(2500.0);
+		let root = web(&app, to).unwrap().root();
+		let current = part(&app.ui, root, ".kit-web-tab.on").unwrap();
+		let strip = part(&app.ui, root, ".kit-web-tabs").unwrap();
+		let shown = app.ui.rect_now(current).raw();
+		let bounds = app.ui.rect_now(strip).raw();
+		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().shown_index(), 15);
+		assert!(shown.x >= bounds.x && shown.right() <= bounds.right());
+	}
+
+	#[test]
 	fn the_insertion_gap_slides_the_tabs_and_new_button_together() {
 		let (mut app, _, to) = split_browsers();
 		let root = web(&app, to).unwrap().root();

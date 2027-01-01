@@ -1592,6 +1592,12 @@ impl BrowserView {
 		ui.set_attr(strip, "hidden", !tabbed && self.transfers == TabTransfers::Off);
 		ui.toggle_class(self.root, "tabbed", tabbed);
 		if old.shown_key() != shown {
+			// A whole group can arrive beyond the visible end of the strip.
+			// Reveal only within the strip, never scroll the enclosing pane.
+			let head = self.shown_tab().head;
+			ui.after_layout(head, move |doc| {
+				doc.scroll_into_view_within(head, strip, stencil_ui::ScrollBlock::Nearest);
+			});
 			// The address field shows the address of the tab shown now.
 			if ui.focused() == Some(self.field) {
 				ui.blur();
