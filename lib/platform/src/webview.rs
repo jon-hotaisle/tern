@@ -747,7 +747,9 @@ function containsFixed(element) {
 		/\b(layout|paint|strict|content)\b/.test(s.contain);
 }
 function align() {
-	const bottom = bounds ? bounds.getBoundingClientRect().bottom - innerHeight : 0;
+	const box = bounds?.getBoundingClientRect();
+	// Offsets are in local CSS pixels, unlike the viewport rectangle.
+	const bottom = box?.height ? (box.bottom - innerHeight) * bounds.offsetHeight / box.height : 0;
 	style.setProperty('bottom', bottom + 'px', 'important');
 }
 function place(event) {
