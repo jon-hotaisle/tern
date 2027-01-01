@@ -1267,10 +1267,7 @@ impl Session {
 	) {
 		// Mixed formats expose Source provisionally, before the read can
 		// distinguish text from a binary mesh or compressed markup.
-		if !has_text
-			&& matches!(kind, Kind::Model | Kind::Markup)
-			&& matches!(choice.mode, Mode::Text | Mode::Source)
-		{
+		if !has_text && matches!(choice.mode, Mode::Text | Mode::Source) {
 			return;
 		}
 		if self.settings.files.matches_kind(path, kind)
@@ -1682,7 +1679,6 @@ impl Session {
 		// which would normally open in their outline.
 		self.set_file_source(new);
 		self.swap_pane(id, new);
-		self.remember_block_mode(new);
 		Some(new)
 	}
 

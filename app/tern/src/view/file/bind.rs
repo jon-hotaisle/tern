@@ -580,6 +580,15 @@ pub(super) fn choose_mode(app: &mut Tern, id: u64, as_text: bool) {
 	}
 }
 
+/// The table's path is not proof of its type: wait for the file hub just
+/// as for a mode choice during an ordinary open.
+pub(in crate::view) fn remember_table_source(app: &mut Tern, id: u64) {
+	if let Some(mode) = app.session.pane(id).and_then(Pane::file).map(|b| b.mode) {
+		choose_mode(app, id, false);
+		remember_mode(app, id, mode);
+	}
+}
+
 /// The route only decides the kind of block. The hub establishes the
 /// document's type later, including when a block bypassed routing entirely.
 pub(super) fn remember_mode(app: &mut Tern, id: u64, mode: Mode) {

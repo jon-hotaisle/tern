@@ -582,6 +582,19 @@ fn an_object_array_can_return_to_table_after_choosing_json_source() {
 }
 
 #[test]
+fn a_binary_table_named_csv_does_not_set_a_text_preference() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "export.csv", "PAR1\0\0\0\0PAR1");
+	let id = open_row(&mut app, &file, Where::Tab);
+	until(&mut app, "table", |app| app.session.pane(id).and_then(Pane::sqlite).is_some());
+	crate::view::sqlite::show_text(&mut app, id);
+	let source = app.session.focus_id().unwrap();
+	loaded_in(&mut app, source);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), None);
+}
+
+#[test]
 fn discarding_a_json_array_does_not_open_a_plain_object_as_a_table() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());

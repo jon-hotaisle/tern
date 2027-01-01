@@ -248,16 +248,23 @@ fn saved_table(app: &mut Tern, id: u64, discarded: bool) {
 			.filter(|f| f.requires_content_check())
 	{
 		let (epoch, file) = (block.epoch, block.file.clone());
-		inspect(app, ReadOwner::Viewer(id), &file, move |app, read| {
-			if let Ok((head, _)) = read
-				&& format.matches_content(&head)
-				&& let Some(current) = app.session.pane(id).and_then(Pane::file)
-				&& current.epoch == epoch
-				&& !loses_text(app, id)
-			{
-				swap_to_table(app, id, choice);
-			}
-		});
+		read_through(
+			app,
+			ReadOwner::Viewer(id),
+			&file,
+			Vec::new(),
+			stencil_filetype::HEAD_BYTES as u64,
+			move |app, read| {
+				if let Ok((head, _)) = read
+					&& format.matches_content(&head)
+					&& let Some(current) = app.session.pane(id).and_then(Pane::file)
+					&& current.epoch == epoch
+					&& !loses_text(app, id)
+				{
+					swap_to_table(app, id, choice);
+				}
+			},
+		);
 	} else {
 		swap_to_table(app, id, choice);
 	}

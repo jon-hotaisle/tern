@@ -213,7 +213,7 @@ pub use actions::{
 	action, command, find, find_bar, has_changes, insert_snippet, open_snippet_picker,
 	run_code_chord, run_markdown_chord, toggle_vim_mode, toggle_wrap, wraps,
 };
-pub(super) use bind::{editor_prefs, forget_removed_hosts, sync_preview};
+pub(super) use bind::{editor_prefs, forget_removed_hosts, remember_table_source, sync_preview};
 pub(super) use close::loses_text;
 use close::*;
 pub use close::{close_now, close_pane, guard_close, quit, show_table};

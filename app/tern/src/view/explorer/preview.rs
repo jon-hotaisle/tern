@@ -398,7 +398,7 @@ pub fn tick(app: &mut Tern, pane_id: u64, window: bool) -> bool {
 					size = human_size(size).as_str()
 				)
 			});
-			set_status(app, pane_id, Load::Ready, note);
+			preview_status(app, pane_id, Load::Ready, note, Some(false));
 			let Tern { ui, stage, .. } = app;
 			if let Some(handle) = stage
 				.registered::<crate::view::explorer::ExplorerView>(pane_id)
@@ -613,7 +613,7 @@ fn present_text(
 			size = human_size(size).as_str()
 		)
 	});
-	preview_status(app, pane_id, Load::Ready, note, true);
+	preview_status(app, pane_id, Load::Ready, note, Some(true));
 	let files_settings = app.session.settings.files.clone();
 	{
 		let Tern { ui, stage, .. } = app;
@@ -636,10 +636,16 @@ fn present_text(
 }
 
 fn set_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>) {
-	preview_status(app, pane_id, load, note, false);
+	preview_status(app, pane_id, load, note, None);
 }
 
-fn preview_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>, has_text: bool) {
+fn preview_status(
+	app: &mut Tern,
+	pane_id: u64,
+	load: Load,
+	note: Option<String>,
+	has_text: Option<bool>,
+) {
 	let now = app.ui.now;
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.registered_mut::<crate::view::explorer::ExplorerView>(pane_id) else {
@@ -647,9 +653,9 @@ fn preview_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>
 	};
 	let pv = &mut view.preview;
 	pv.succeeded =
-		(!matches!(load, Load::Opening | Load::Loading { .. })).then_some(load == Load::Ready);
+		(!matches!(load, Load::Opening | Load::Loading { .. })).then_some(has_text.is_some());
 	if let (Some(handle), Some(target)) = (pv.view, &pv.target) {
-		if load == Load::Ready
+		if let Some(has_text) = has_text
 			&& let Some(choice) = pv.choice.take()
 		{
 			app.session

@@ -1177,7 +1177,7 @@ fn take_ready(app: &mut Tern) {
 	match got {
 		Some(Ready::Text { text, meta, size, cut }) => show_text(app, text, meta, size, cut),
 		Some(Ready::Bytes(bytes, note)) => {
-			status(app, Load::Ready, note);
+			preview_status(app, Load::Ready, note, Some(false));
 			if let Some(handle) = editor(app) {
 				handle.with_view(&mut app.ui, |ui, view| file::preview_bytes(ui, view, &bytes));
 			}
@@ -1276,7 +1276,7 @@ fn present_text(
 			human_size = human(size),
 		)
 	});
-	preview_status(app, Load::Ready, note, true);
+	preview_status(app, Load::Ready, note, Some(true));
 	let waker = file::editor_host::waker(app);
 	let Some(pop) = &app.quicklook.pop else {
 		return;
@@ -1317,19 +1317,21 @@ fn reveal(ui: &mut UiDocument, handle: FileHandle) {
 
 /// Shows where the peek's load stands, and `note` under the body.
 fn status(app: &mut Tern, load: Load, note: Option<String>) {
-	preview_status(app, load, note, false);
+	preview_status(app, load, note, None);
 }
 
-fn preview_status(app: &mut Tern, load: Load, note: Option<String>, has_text: bool) {
+/// Only actual content verifies mode choices. A "too large" message
+/// settles the peek but supplies neither text nor bytes.
+fn preview_status(app: &mut Tern, load: Load, note: Option<String>, has_text: Option<bool>) {
 	let now = app.ui.now;
 	let Tern { ui, quicklook, .. } = app;
 	let Some(pop) = quicklook.pop.as_mut() else {
 		return;
 	};
 	pop.succeeded =
-		(!matches!(load, Load::Opening | Load::Loading { .. })).then_some(load == Load::Ready);
+		(!matches!(load, Load::Opening | Load::Loading { .. })).then_some(has_text.is_some());
 	if let (Some(preview), Target::File(file, ..)) = (&pop.preview, &pop.target) {
-		if load == Load::Ready
+		if let Some(has_text) = has_text
 			&& let Some(choice) = pop.choice.take()
 		{
 			app.session
