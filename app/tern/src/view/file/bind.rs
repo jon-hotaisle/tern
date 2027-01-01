@@ -547,6 +547,17 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 		let Some(block) = session.pane(shown.id).and_then(Pane::file) else {
 			continue;
 		};
+		// Text and binary variants can share a file type (e.g. PLY).
+		// Wait for the bytes before deciding whether Source is available.
+		if doc.load == Load::Ready
+			&& doc.text.is_none()
+			&& matches!(kind, Kind::Model | Kind::Markup)
+			&& matches!(block.mode, Mode::Text | Mode::Source)
+		{
+			session.set_file_kind(shown.id, kind);
+			session.set_file_mode(shown.id, kind.default_mode(true));
+			continue;
+		}
 		if block.kind == kind {
 			continue;
 		}

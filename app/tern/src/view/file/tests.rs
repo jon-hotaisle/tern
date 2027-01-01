@@ -1210,6 +1210,24 @@ fn a_block_opened_on_an_open_file_shows_its_settled_kind() {
 }
 
 #[test]
+fn a_binary_mesh_skips_the_text_preference_without_forgetting_it() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(
+		dir.path(),
+		"scan.ply",
+		"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float \
+		 y\nproperty float z\nend_header\n\0\0\0\0\0\0\0\0\0\0\0\0",
+	);
+	app.session.remember_file_mode(&file.path, Mode::Text);
+	let id = open_row(&mut app, &file, Where::Tab);
+	loaded_in(&mut app, id);
+	let block = app.session.pane(id).unwrap().file().unwrap();
+	assert_eq!((block.kind, block.mode), (Kind::Model, Mode::Model));
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Text));
+}
+
+#[test]
 fn a_text_named_mesh_uses_the_model_renderer_unless_source_was_chosen() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let (mut app, _) = window_on(&hub(), dir.path());
