@@ -1342,6 +1342,7 @@ fn panel_focused(app: &Tern) -> bool {
 		|| super::inspector_dock::has_focus(app)
 		|| super::prefs::has_focus(app)
 		|| super::stage::carly_focused(app)
+		|| super::tabbar::keyed_on_chrome(app)
 }
 
 /// Whether one of Tern's overlays holds the keyboard over the stage, so no
@@ -1549,6 +1550,24 @@ mod tests {
 
 	use super::*;
 	use crate::{session::Session, settings::Settings};
+
+	#[test]
+	fn the_tab_list_and_overview_do_not_resize_the_page_they_cover() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		app.render();
+		app.ui.update(1000.0);
+		let font = app.session.settings.font_size;
+		Command::FocusTabs.run(&mut app);
+		Command::FontUp.run(&mut app);
+		assert_eq!(app.session.settings.font_size, font + 1);
+		assert!(super::super::tabbar::escape_chrome(&mut app));
+		overview(&mut app, id);
+		Command::FontUp.run(&mut app);
+		assert_eq!(app.session.settings.font_size, font + 2);
+		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.0);
+	}
 
 	#[test]
 	fn clicking_the_page_returns_size_commands_from_files_but_autofocus_does_not() {

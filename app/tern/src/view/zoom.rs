@@ -123,6 +123,13 @@ pub(super) fn size_target(app: &Tern) -> SizeTarget {
 		&& !super::browser::content_overlay(app)
 		&& !super::files::has_focus(app)
 		&& !super::inspector_dock::has_focus(app)
+		&& !super::tabbar::keyed_on_chrome(app)
+		&& !app
+			.session
+			.focus_id()
+			.and_then(|id| super::browser::web(app, id))
+			.and_then(|web| web.view(&app.ui))
+			.is_some_and(|view| view.overview())
 	{
 		SizeTarget::Page
 	} else {
