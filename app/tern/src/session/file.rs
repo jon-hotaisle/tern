@@ -1258,7 +1258,21 @@ impl Session {
 		}
 	}
 
-	pub(crate) fn settle_file_mode(&mut self, path: &Path, kind: Kind, choice: ModeChoice) {
+	pub(crate) fn settle_file_mode(
+		&mut self,
+		path: &Path,
+		kind: Kind,
+		choice: ModeChoice,
+		has_text: bool,
+	) {
+		// Mixed formats expose Source provisionally, before the read can
+		// distinguish text from a binary mesh or compressed markup.
+		if !has_text
+			&& matches!(kind, Kind::Model | Kind::Markup)
+			&& matches!(choice.mode, Mode::Text | Mode::Source)
+		{
+			return;
+		}
 		if self.settings.files.matches_kind(path, kind)
 			&& let Some(key) = view_key(path)
 		{
@@ -1292,7 +1306,8 @@ impl Session {
 	) -> Option<ModeChoice> {
 		let choice = ModeChoice::new(&self.settings.files, &file.path, mode);
 		if loaded {
-			self.settle_file_mode(&file.path, kind, choice);
+			// A loaded preview only offers modes supported by its contents.
+			self.settle_file_mode(&file.path, kind, choice, true);
 			None
 		} else {
 			Some(choice)

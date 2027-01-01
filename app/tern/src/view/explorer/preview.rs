@@ -615,7 +615,7 @@ fn present_text(
 			size = human_size(size).as_str()
 		)
 	});
-	set_status(app, pane_id, Load::Ready, note);
+	preview_status(app, pane_id, Load::Ready, note, true);
 	let files_settings = app.session.settings.files.clone();
 	{
 		let Tern { ui, stage, .. } = app;
@@ -638,6 +638,10 @@ fn present_text(
 }
 
 fn set_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>) {
+	preview_status(app, pane_id, load, note, false);
+}
+
+fn preview_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>, has_text: bool) {
 	let now = app.ui.now;
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.registered_mut::<crate::view::explorer::ExplorerView>(pane_id) else {
@@ -649,7 +653,8 @@ fn set_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>) {
 		if load == Load::Ready
 			&& let Some(choice) = pv.choice.take()
 		{
-			app.session.settle_file_mode(&target.path, pv.kind, choice);
+			app.session
+				.settle_file_mode(&target.path, pv.kind, choice, has_text);
 		}
 		let status = Status {
 			path: target.path.to_string_lossy().into_owned(),

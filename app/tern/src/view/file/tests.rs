@@ -651,7 +651,7 @@ fn a_misnamed_preview_cannot_displace_a_valid_pending_choice_or_a_settings_chang
 		.preview_choice(&other, Kind::Markdown, Mode::Rendered, false)
 		.unwrap();
 	app.session
-		.settle_file_mode(&other.path, Kind::Image, pending);
+		.settle_file_mode(&other.path, Kind::Image, pending, false);
 	loaded_in(&mut app, id);
 	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Source));
 
@@ -665,7 +665,7 @@ fn a_misnamed_preview_cannot_displace_a_valid_pending_choice_or_a_settings_chang
 		.view_modes
 		.insert("md".into(), "hex".into());
 	app.session
-		.settle_file_mode(&other.path, Kind::Markdown, pending);
+		.settle_file_mode(&other.path, Kind::Markdown, pending, true);
 	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Hex));
 }
 
@@ -1425,6 +1425,36 @@ fn explicit_source_survives_disabling_structured_views() {
 			.preferred_mode(Kind::Data, &next.path),
 		Some(Mode::Source)
 	);
+}
+
+#[test]
+fn a_key_link_can_reveal_text_without_changing_the_hex_default() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "child.toml", "key = 1\n");
+	let source = open_row(&mut app, &file, Where::Tab);
+	let other = file_in(dir.path(), "parent.toml", "key = 2\n");
+	app.session.remember_file_mode(&other.path, Mode::Hex);
+	data::open_beside(&mut app, source, &other.path, &["key".into()]);
+	let id = app.session.focus_id().unwrap();
+	assert_ne!(id, source);
+	loaded_in(&mut app, id);
+	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Source);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Hex));
+}
+
+#[test]
+fn a_binary_mesh_cannot_remember_a_provisional_text_choice() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file =
+		file_in(dir.path(), "scan.ply", "ply\nformat binary_little_endian 1.0\nend_header\n\0");
+	app.session.remember_file_mode(&file.path, Mode::Model);
+	let id = open_row(&mut app, &file, Where::Tab);
+	editor_host::mode(&mut app, id, Mode::Text);
+	loaded_in(&mut app, id);
+	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Model);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Model));
 }
 
 #[test]

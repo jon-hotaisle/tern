@@ -526,7 +526,7 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 		if doc.load == Load::Ready
 			&& let Some(pending) = choice.as_mut().and_then(|c| c.pending.take())
 		{
-			session.settle_file_mode(&doc.file.path, doc.kind, pending);
+			session.settle_file_mode(&doc.file.path, doc.kind, pending, doc.text.is_some());
 		}
 		let kind = if choice.as_ref().is_some_and(|c| c.as_text) {
 			Kind::Code
@@ -602,7 +602,7 @@ pub(super) fn remember_mode(app: &mut Tern, id: u64, mode: Mode) {
 		.filter(|doc| doc.file == block.file && doc.load == Load::Ready)
 	{
 		app.session
-			.settle_file_mode(&doc.file.path, doc.kind, choice);
+			.settle_file_mode(&doc.file.path, doc.kind, choice, doc.text.is_some());
 	} else if let Some(current) = app.files.choices.get_mut(&id) {
 		current.pending = Some(choice);
 	}

@@ -1282,7 +1282,7 @@ fn present_text(
 			human_size = human(size),
 		)
 	});
-	status(app, Load::Ready, note);
+	preview_status(app, Load::Ready, note, true);
 	let waker = file::editor_host::waker(app);
 	let Some(pop) = &app.quicklook.pop else {
 		return;
@@ -1323,6 +1323,10 @@ fn reveal(ui: &mut UiDocument, handle: FileHandle) {
 
 /// Shows where the peek's load stands, and `note` under the body.
 fn status(app: &mut Tern, load: Load, note: Option<String>) {
+	preview_status(app, load, note, false);
+}
+
+fn preview_status(app: &mut Tern, load: Load, note: Option<String>, has_text: bool) {
 	let now = app.ui.now;
 	let Tern { ui, quicklook, .. } = app;
 	let Some(pop) = quicklook.pop.as_mut() else {
@@ -1333,7 +1337,8 @@ fn status(app: &mut Tern, load: Load, note: Option<String>) {
 		if load == Load::Ready
 			&& let Some(choice) = pop.choice.take()
 		{
-			app.session.settle_file_mode(&file.path, pop.kind, choice);
+			app.session
+				.settle_file_mode(&file.path, pop.kind, choice, has_text);
 		}
 		let status = Status {
 			path: file.path.to_string_lossy().into_owned(),
@@ -1719,7 +1724,7 @@ mod tests {
 			.preview_choice(&file, Kind::Markdown, Mode::Source, false)
 			.unwrap();
 		app.session
-			.settle_file_mode(&file.path, Kind::Vector, pending);
+			.settle_file_mode(&file.path, Kind::Vector, pending, true);
 		assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Hex));
 		let row = Rect::new(20.0, 120.0, 200.0, 22.0);
 		let side = Rect::new(0.0, 0.0, 240.0, 800.0);
