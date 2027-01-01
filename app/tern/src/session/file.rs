@@ -1232,6 +1232,19 @@ impl Session {
 		self.touch();
 	}
 
+	/// After an external settings change, a value restored to an old local
+	/// choice must not be mistaken for a read that just finished here.
+	pub(super) fn reconcile_file_choices(&mut self) {
+		self.file_choices.retain(|key, last| {
+			self
+				.settings
+				.files
+				.view_modes
+				.get(key)
+				.is_some_and(|v| Mode::parse(v) == Some(last.mode))
+		});
+	}
+
 	/// A slow read must not undo a newer valid choice. A rejected choice
 	/// (e.g. a PNG called .md) never displaces a valid one.
 	fn apply_file_choice(&mut self, key: String, choice: ModeChoice) {
@@ -2015,6 +2028,26 @@ mod tests {
 		let table = s.swap_to_table(id).unwrap();
 		let text = s.swap_to_text(table).unwrap();
 		assert_eq!(mode(&s, text), Mode::Source);
+	}
+
+	#[test]
+	fn another_window_restoring_a_previous_mode_beats_a_pending_read() {
+		let mut s = session();
+		let path = Path::new("readme.md");
+		s.remember_file_mode(path, Mode::Source);
+		s.settings
+			.files
+			.view_modes
+			.insert("md".into(), "hex".into());
+		s.apply_reloaded();
+		let pending = ModeChoice::new(&s.settings.files, path, Mode::Rendered);
+		s.settings
+			.files
+			.view_modes
+			.insert("md".into(), "source".into());
+		s.apply_reloaded();
+		s.settle_file_mode(path, Kind::Markdown, pending, true);
+		assert_eq!(s.settings.files.file_mode(path), Some(Mode::Source));
 	}
 
 	#[test]

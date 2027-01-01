@@ -4924,6 +4924,7 @@ impl Session {
 
 	/// Puts settings just read or taken on in effect.
 	fn apply_reloaded(&mut self) {
+		self.reconcile_file_choices();
 		self.repos.configure(&self.settings.git);
 		#[cfg(desktop)]
 		self.agents.configure(&self.settings.agents);

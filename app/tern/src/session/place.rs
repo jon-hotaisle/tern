@@ -193,7 +193,17 @@ pub(crate) fn target_for_head(
 		return match mode {
 			Some(Mode::Text | Mode::Source | Mode::Outline | Mode::Hex) => TargetKind::File,
 			Some(Mode::Table) if matches!(primary, FileType::Jsonl | FileType::Json) => {
-				TargetKind::Sqlite
+				// JSON tables read the original bytes as UTF-8. A saved mode
+				// must not route UTF-16 or binary input to that reader.
+				if head.is_some_and(|h| {
+					h.starts_with(b"\xff\xfe")
+						|| h.starts_with(b"\xfe\xff")
+						|| stencil_filetype::sniff_binary(h)
+				}) {
+					TargetKind::File
+				} else {
+					TargetKind::Sqlite
+				}
 			},
 			_ if primary != FileType::Jsonl => TargetKind::TextTable,
 			_ if settings.sqlite.configured_name(path) => TargetKind::Sqlite,
@@ -375,6 +385,10 @@ mod target_tests {
 		assert_eq!(classify_target(&csv, false, &settings), TargetKind::File);
 		assert_eq!(classify_target(&events, false, &settings), TargetKind::Sqlite);
 		assert_eq!(classify_target(&events, true, &settings), TargetKind::File);
+		for bytes in [b"\xff\xfe{\0}\0", b"\xfe\xff\0{\0}"] {
+			std::fs::write(&events, bytes).unwrap();
+			assert_eq!(classify_target(&events, false, &settings), TargetKind::File);
+		}
 		std::fs::write(&csv, b"SQLite format 3\0and the rest").unwrap();
 		assert_eq!(classify_target(&csv, false, &settings), TargetKind::Sqlite);
 	}
