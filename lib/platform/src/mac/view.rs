@@ -911,8 +911,14 @@ define_class!(
 			// A preview can move the page out from under the last wheel.
 			// Don't let the delayed lift commit after that interruption.
 			let mut fingers = self.ivars().fingers.get();
-			if precise && fingers.lift.is_some()
-				&& (dx != 0.0 || dy != 0.0 || scroll_phase(event.phase()) == ScrollPhase::Began)
+			if precise && fingers.lift.is_some() && event.phase() == objc2_app_kit::NSEventPhase::MayBegin {
+				// The next finger has only landed. Don't let the document
+				// treat it as a scroll interrupting the outstanding lift.
+				return;
+			}
+			if precise
+				&& fingers.lift.is_some()
+				&& (dx != 0.0 || dy != 0.0 || event.phase() == objc2_app_kit::NSEventPhase::Began)
 				&& fingers.interrupt()
 			{
 				self.ivars().fingers.set(fingers);
