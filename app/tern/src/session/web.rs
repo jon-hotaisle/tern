@@ -484,7 +484,7 @@ impl Session {
 			dst.edit(TabEdit::Select(selected));
 		}
 		if key.is_none() || count == 1 {
-			self.close_pane(from);
+			self.remove_pane(from, true);
 		} else {
 			self.touch();
 		}
@@ -521,6 +521,23 @@ impl Session {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn combining_browsers_preserves_the_hidden_shell_and_does_not_close_a_blank_tab() {
+		let mut s = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		let to = s.new_browser("https://to.example/", Where::Tab);
+		let from = s.new_browser("https://from.example/", Where::Tab);
+		s.toggle_terminal_glimpse();
+		let shell = s.glimpse().unwrap().pane;
+		assert!(s.hide_terminal_glimpse());
+		s.transfer_tabs(from, None, to, 0, |_, _| {}).unwrap();
+		assert_eq!(s.focus_id(), Some(shell));
+		assert!(s.pane(shell).is_some());
+		let other = s.new_browser("https://other.example/", Where::Tab);
+		s.transfer_tabs(other, None, to, 0, |_, _| {}).unwrap();
+		assert!(s.pane(other).is_none());
+		assert!(!s.reopen_closed_tab(None));
+	}
 
 	#[test]
 	fn browser_blocks_open_beside_the_focused_pane_and_never_start_a_program() {

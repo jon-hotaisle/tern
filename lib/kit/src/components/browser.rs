@@ -1279,12 +1279,8 @@ impl BrowserView {
 	/// The insertion gap and its marker for a tab or group dropped over
 	/// `hit` on this strip. Hosts dragging whole views use the same gaps.
 	pub fn tab_gap(&self, doc: &Document, hit: NodeId, x: f32) -> Option<(usize, NodeId)> {
-		if !self.transfers {
+		if !self.transfers || doc.closest(hit, ".kit-web-tabs") != Some(self.strip) {
 			return None;
-		}
-		if doc.closest(hit, ".kit-web-tabs") != Some(self.strip) {
-			return (self.tabs.len() == 1 && doc.closest(hit, ".kit-web-bar") == Some(self.bar))
-				.then_some((1, self.strip_add));
 		}
 		let at = self
 			.views

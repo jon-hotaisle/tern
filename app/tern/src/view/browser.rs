@@ -1605,11 +1605,16 @@ mod tests {
 		let strip = part(&app.ui, dst.root(), ".kit-web-tabs").unwrap();
 		for cancel in [true, false] {
 			let index = app.session.tab_of(from).unwrap();
-			super::super::tabbar::select(&mut app, index);
+			app.session.select_tab(index);
+			app.render();
 			panedrag::begin(&mut app, Dragged::Pane(from));
 			let index = app.session.tab_of(to).unwrap();
 			super::super::tabbar::select(&mut app, index);
-			app.ui.update(if cancel { 3000.0 } else { 4000.0 });
+			// The spring-loaded tab first paints its selection, then the stage.
+			let now = if cancel { 3000.0 } else { 4000.0 };
+			app.ui.update(now);
+			super::super::stage::tick(&mut app);
+			app.ui.update(now);
 			let head = part(&app.ui, dst.root(), ".kit-web-tab").unwrap();
 			let r = app.ui.rect(head).raw();
 			assert!(r.w > 0.0 && r.h > 0.0);
@@ -1668,6 +1673,13 @@ mod tests {
 			.pages()
 			.map(|(_, el)| el)
 			.collect();
+		let field = dst.field();
+		let view = dst.view(&app.ui).unwrap();
+		assert!(
+			view
+				.tab_gap(&app.ui, field, app.ui.rect(field).raw().center().x)
+				.is_none()
+		);
 		let head = part(&app.ui, dst.root(), ".kit-web-tab").unwrap();
 		let r = app.ui.rect(head).raw();
 		let (x, y) = (r.x + r.w / 4.0, r.center().y);
