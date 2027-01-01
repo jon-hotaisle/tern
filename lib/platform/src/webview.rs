@@ -766,6 +766,9 @@ function freeCorner() {
 			}
 		}
 	}
+	// Both boxes already have decorations on both sides. Keep the metadata
+	// hidden and use only the head's generated box, without adding a child.
+	return ':root > head::after';
 }
 function hover(event) {
 	if (!event.isTrusted || event.pointerType === 'touch' || event.buttons) return;
@@ -775,13 +778,10 @@ function hover(event) {
 	hide();
 	if (!link || !link.isConnected) return;
 	let href = address(link), base = link.baseURI;
-	const text = destination(href, base);
-	if (!text) return;
 	const selector = freeCorner();
-	if (!selector) return;
-	if (!sheet) {
+	if (!sheet || sheet.cssRules[0].selectorText !== selector) {
 		sheet = new CSSStyleSheet();
-		sheet.replaceSync(`:root::after {
+		sheet.replaceSync(`${selector} {
 			all:initial!important;position:fixed!important;bottom:0!important;
 			pointer-events:none!important;z-index:2147483647!important;box-sizing:border-box!important;
 			color-scheme:light dark!important;background:ButtonFace!important;color:ButtonText!important;
@@ -790,10 +790,13 @@ function hover(event) {
 			unicode-bidi:isolate!important;user-select:none!important;
 			outline:1px solid color-mix(in srgb,ButtonText 16%,transparent)!important;
 		}`);
+		if (selector === ':root > head::after') {
+			sheet.insertRule(':root > head {display:contents!important}', 1);
+			sheet.insertRule(':root > head > *, :root > head::before {display:none!important}', 2);
+		}
 		style = sheet.cssRules[0].style;
 	}
-	sheet.cssRules[0].selectorText = selector;
-	style.setProperty('content', text, 'important');
+	style.setProperty('content', destination(href, base) ?? 'none', 'important');
 	place(event);
 	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 	active = link;
@@ -804,9 +807,7 @@ function hover(event) {
 		if (href === next && base === link.baseURI) return;
 		href = next;
 		base = link.baseURI;
-		const updated = destination(href, base);
-		if (!updated) return hide();
-		style.setProperty('content', updated, 'important');
+		style.setProperty('content', destination(href, base) ?? 'none', 'important');
 	});
 	changes.observe(link, {attributes:true});
 	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href']});
