@@ -582,6 +582,26 @@ fn an_object_array_can_return_to_table_after_choosing_json_source() {
 }
 
 #[test]
+fn utf16_json_is_editable_but_not_a_utf8_table() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let path = dir.path().join("utf16.json");
+	let records = r#"[{"id":1}]"#;
+	let bytes: Vec<_> = std::iter::once(0xfeff)
+		.chain(records.encode_utf16())
+		.flat_map(u16::to_le_bytes)
+		.collect();
+	std::fs::write(&path, bytes).unwrap();
+	let file = FileRef::local(path.canonicalize().unwrap());
+	let id = open_source(&mut app, Open::new(file.clone(), Where::Tab)).unwrap();
+	until_text(&mut app, id, records);
+	assert!(!record::offers_table(app.files.doc_of_block(id).unwrap()));
+	editor_host::mode(&mut app, id, Mode::Table);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), None);
+	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Source);
+}
+
+#[test]
 fn a_binary_table_named_csv_does_not_set_a_text_preference() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());

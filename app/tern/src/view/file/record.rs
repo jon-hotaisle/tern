@@ -31,25 +31,30 @@ const STEP_MS: f64 = 200.0;
 /// Whether this file offers a text table, using the bound document (never
 /// a client-side read of a path on another host).
 pub(super) fn offers_table(doc: &super::Doc) -> bool {
-	if doc.load != super::Load::Ready || doc.text.is_none() {
+	let Some(text) = doc.text.as_ref().filter(|_| doc.load == super::Load::Ready) else {
 		return false;
-	}
+	};
 	let Some(format) = stencil_filetype::FileType::from_path(&doc.file.path)
 		.filter(|ty| ty.is_text())
 		.and_then(stencil_db::format::for_type)
 	else {
 		return false;
 	};
+	// JSON tables parse the on-disk UTF-8 bytes, not the editor's decoded
+	// text. A UTF-16 array can look identical in the editor.
+	let text = text.borrow();
+	if !std::ptr::eq(text.meta.stored.encoding, stencil_textbuf::encoding::UTF_8)
+		&& (format.requires_content_check() || stencil_db::format::JSONL.names(&doc.file.path))
+	{
+		return false;
+	}
 	if !format.requires_content_check() {
 		return true;
 	}
-	doc.text.as_ref().is_some_and(|text| {
-		let text = text.borrow();
-		let end = text
-			.text
-			.floor_char(text.text.len().min(stencil_filetype::HEAD_BYTES));
-		format.matches_content(text.text.text(0..end).as_bytes())
-	})
+	let end = text
+		.text
+		.floor_char(text.text.len().min(stencil_filetype::HEAD_BYTES));
+	format.matches_content(text.text.text(0..end).as_bytes())
 }
 
 /// Shows file block `id` (a CSV or TSV file) as its table: the phone's
