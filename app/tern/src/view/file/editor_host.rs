@@ -353,10 +353,12 @@ pub(in crate::view) fn save(app: &mut Tern, id: u64, req: SaveRequest) {
 pub(in crate::view) fn mode(app: &mut Tern, id: u64, mode: Mode) {
 	if mode == Mode::Table {
 		if crate::view::phone::on(app)
-			&& !app.session.pane(id).and_then(Pane::file).is_some_and(|b| {
-				stencil_db::format::JSONL.names(&b.file.path)
-					|| stencil_db::format::JSON_ARRAY.names(&b.file.path)
-			}) {
+			&& app
+				.session
+				.pane(id)
+				.and_then(Pane::file)
+				.is_some_and(|b| stencil_db::format::CSV.names(&b.file.path))
+		{
 			record::table_mode(app, id);
 		} else {
 			show_table(app, id);

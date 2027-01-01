@@ -384,6 +384,7 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 				.and_then(Pane::file)
 				.map(|b| (b.kind, b.mode))
 			{
+				Some((kind, Mode::Hex)) if kind.is_text() => crate::session::file::source_mode(kind),
 				Some((_, Mode::Rendered | Mode::Diagram)) => Mode::Source,
 				Some((Kind::Diagram, Mode::Source)) => Mode::Diagram,
 				// Data: the outline and its source; a manifest's (workflows

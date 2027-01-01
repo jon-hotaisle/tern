@@ -653,7 +653,10 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 			},
 			TargetKind::Notebook => Body::Notebook(Box::new(NotebookBlock::new(path))),
 			TargetKind::Sqlite | TargetKind::TextTable | TargetKind::Project => {
-				if kind == TargetKind::TextTable && crate::view::phone::on(app) {
+				if kind == TargetKind::TextTable
+					&& crate::view::phone::on(app)
+					&& stencil_db::format::CSV.names(&path)
+				{
 					record::show_table_mode(app, id);
 					return;
 				}

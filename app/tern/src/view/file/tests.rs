@@ -582,6 +582,20 @@ fn an_object_array_can_return_to_table_after_choosing_json_source() {
 }
 
 #[test]
+fn the_markdown_shortcut_can_leave_a_remembered_hex_view() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "example.md", "# First\n");
+	app.session.remember_file_mode(&file.path, Mode::Hex);
+	let id = open_row(&mut app, &file, Where::Tab);
+	loaded_in(&mut app, id);
+	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Hex);
+	toggle_source(&mut app);
+	until_text(&mut app, id, "# First\n");
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Source));
+}
+
+#[test]
 fn viewing_markdown_as_text_from_hex_chooses_source_for_the_next_file() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());

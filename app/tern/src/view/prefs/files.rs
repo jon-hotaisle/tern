@@ -330,9 +330,10 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		model,
 		sec,
 		&stencil_i18n::tr!("prefs.files.markdown_opens_as"),
-		&stencil_i18n::tr!(
-			"prefs.files.markdown_opens_as_hint",
-			shortcut = stencil_i18n::Arg::display(&key(Command::ToggleSource, "cmd+e"))
+		&format!(
+			"{} · {}",
+			stencil_i18n::tr!("core.commands.toggle_source"),
+			key(Command::ToggleSource, "cmd+e")
 		),
 		&[
 			(Mode::Rendered, &stencil_i18n::tr!("prefs.files.rendered")),
