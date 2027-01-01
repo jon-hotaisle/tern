@@ -462,8 +462,6 @@ struct Fingers {
 	scrolling:  bool,
 	/// This trio already scrolled or dragged, even if the wheel ended first.
 	suppressed: bool,
-	/// AppKit can repeat a suppressed trio as a discrete swipe after lift.
-	repeat:     bool,
 }
 
 impl Fingers {
@@ -493,10 +491,6 @@ impl Fingers {
 			&& self.interrupt()
 	}
 
-	fn discrete(&mut self) -> bool {
-		!self.scrolling && !self.suppressed && !std::mem::take(&mut self.repeat)
-	}
-
 	fn step(
 		&mut self,
 		count: usize,
@@ -505,7 +499,7 @@ impl Fingers {
 		centroid: impl FnOnce() -> DVec2,
 	) -> Option<(ScrollPhase, DVec2)> {
 		if count != 3 || canceled {
-			self.repeat |= std::mem::take(&mut self.suppressed);
+			self.suppressed = false;
 			if count < 2 || canceled {
 				self.scrolling = false;
 			}
@@ -517,12 +511,15 @@ impl Fingers {
 			};
 			return Some((phase, DVec2::ZERO));
 		}
-		self.repeat = false;
-		if self.scrolling || dragging || self.suppressed {
+		if self.suppressed {
+			return None;
+		}
+		if self.scrolling || dragging {
+			// Report even a trio suppressed from the start. The document
+			// swallows AppKit's discrete repeat exactly once on cancellation.
 			self.suppressed = true;
-			return self
-				.interrupt()
-				.then_some((ScrollPhase::Canceled, DVec2::ZERO));
+			self.last = None;
+			return Some((ScrollPhase::Canceled, DVec2::ZERO));
 		}
 		let at = centroid();
 		let Some(last) = self.last.replace(at) else {
@@ -854,10 +851,9 @@ define_class!(
 		#[unsafe(method(swipeWithEvent:))]
 		fn swipe_with_event(&self, event: &NSEvent) {
 			// AppKit may follow raw touches with a discrete swipe.
-			let mut fingers = self.ivars().fingers.get();
-			let accept = fingers.discrete();
-			self.ivars().fingers.set(fingers);
-			if accept && let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) {
+			let fingers = self.ivars().fingers.get();
+			if (!fingers.scrolling || fingers.suppressed)
+				&& let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) {
 				self.dispatch_ns(event, Event::Swipe { pos: self.event_pos(event), direction });
 			}
 		}
@@ -3256,17 +3252,16 @@ mod tests {
 		// contact appear and move well past the tab preview threshold.
 		assert!(!fingers.page_wheel(Began, ScrollPhase::None, true));
 		assert_eq!(touch(&mut fingers, 2, 0.0), None);
-		assert_eq!(touch(&mut fingers, 3, 0.0), None);
+		assert_eq!(touch(&mut fingers, 3, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
 		assert!(!fingers.page_wheel(Changed, ScrollPhase::None, true));
 		assert_eq!(touch(&mut fingers, 3, 90.0), None);
 		assert!(!fingers.page_wheel(Ended, ScrollPhase::None, false));
 		assert_eq!(touch(&mut fingers, 3, 150.0), None);
 		assert_eq!(touch(&mut fingers, 0, 0.0), None);
-		assert!(!fingers.discrete(), "ignore the discrete repeat after lift");
 		// A quick upward flick coasts with no finger phase. Another
 		// contact mustn't pull the tab strip down between wheel events.
 		assert!(!fingers.page_wheel(ScrollPhase::None, Began, true));
-		assert_eq!(touch(&mut fingers, 3, 0.0), None);
+		assert_eq!(touch(&mut fingers, 3, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
 		assert!(!fingers.page_wheel(ScrollPhase::None, Changed, true));
 		assert_eq!(touch(&mut fingers, 3, 150.0), None);
 		assert!(!fingers.page_wheel(ScrollPhase::None, Ended, false));
@@ -3320,7 +3315,6 @@ mod tests {
 			assert!(fingers.page_wheel(ScrollPhase::Began, ScrollPhase::None, false));
 			assert_eq!(fingers.step(0, false, false, || unreachable!()), None);
 			assert!(!fingers.page_wheel(phase, ScrollPhase::None, true));
-			assert!(!fingers.discrete());
 		}
 	}
 

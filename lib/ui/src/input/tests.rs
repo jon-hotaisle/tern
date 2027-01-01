@@ -5312,6 +5312,24 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 	}
 	assert_eq!(app.log.borrow().last().map(String::as_str), Some("Fingers Down Canceled 0.00"));
 
+	// A host cancellation, before or after claim, swallows exactly one
+	// discrete repeat, not a later deliberate swipe.
+	for claimed in [true, false] {
+		let (mut app, _, item) = swipe_app(true);
+		if claimed {
+			send(&mut app, fingers(0.0, 0.0, Began), Some(item));
+			send(&mut app, fingers(0.0, 60.0, Changed), Some(item));
+		}
+		send(&mut app, fingers(0.0, 0.0, Canceled), Some(item));
+		app.log.clear();
+		let swipe =
+			InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Down };
+		send(&mut app, swipe.clone(), Some(item));
+		assert!(app.log.is_empty());
+		send(&mut app, swipe, Some(item));
+		assert_eq!(app.log, ["Fingers Down Ended 1.00"]);
+	}
+
 	// Unclaimed: offered once, then ignored.
 	let (mut app, _, item) = swipe_app(false);
 	for (dx, phase) in [(0.0, Began), (-30.0, Changed), (-30.0, Changed), (0.0, Ended)] {

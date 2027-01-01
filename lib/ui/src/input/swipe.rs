@@ -528,7 +528,9 @@ pub(super) fn fingers(
 			let progress = (travel / s.distance).clamp(0.0, 1.0);
 			deliver(doc, claimant, swipe(target, direction, ScrollPhase::Changed, progress))
 		},
-		(ScrollPhase::Canceled, Fingers::Claimed { .. }) => {
+		// Even if the host suppressed the gesture from the outset, a
+		// discrete repeat after lift still belongs to the canceled trio.
+		(ScrollPhase::Canceled, _) => {
 			doc.input.fingers = Fingers::Ended;
 			cancel_fingers(doc, state, pos)
 		},
@@ -543,7 +545,7 @@ pub(super) fn fingers(
 			};
 			deliver(doc, claimant, swipe(target, direction, end, progress))
 		},
-		(ScrollPhase::Ended | ScrollPhase::Canceled, _) => {
+		(ScrollPhase::Ended, _) => {
 			doc.input.fingers = Fingers::Idle;
 			false
 		},
