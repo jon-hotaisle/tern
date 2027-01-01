@@ -344,7 +344,7 @@ fn retirement_target(app: &Tern, from: u64) -> Option<super::guard::Target> {
 /// Only the receiver has to be on stage at that point.
 fn accepts_group(app: &Tern, from: u64, to: u64) -> bool {
 	from != to
-		&& !app.session.is_pip(to)
+		&& !app.session.is_glimpse(from)
 		&& !app.automation.drives(from)
 		&& !app.automation.drives(to)
 		&& app.stage.registered::<Browser>(from).is_some()
@@ -363,12 +363,16 @@ pub(super) enum StripDrop {
 }
 
 pub(super) fn pane_gap(app: &Tern, from: u64, to: u64, ev: &Event) -> Option<StripDrop> {
-	// Workplane tiles have their own landing rules, not a split's strip.
-	if app.session.parked(from) || app.pane_drag.layout_only() || app.session.on_plane(to) {
+	// Cards, Glimpses and Workplane tiles keep their own landing rules.
+	if app.pane_drag.layout_only() {
 		return None;
 	}
 	app.session.pane(from)?.tabs()?;
 	let dst = web(app, to)?.view(&app.ui)?;
+	split_peers(app, to)?;
+	if app.session.parked(from) || app.session.is_glimpse(from) {
+		return None;
+	}
 	Some(if accepts_group(app, from, to) {
 		let (at, marker) = dst.tab_gap(&app.ui, ev.target, ev.x);
 		StripDrop::Gap(at, marker)
@@ -387,13 +391,20 @@ fn can_give_tab(app: &Tern, id: u64) -> bool {
 			.is_some_and(|target| super::guard::locked(app, target).is_none())
 }
 
+/// Only the split tree shows the receiving strip, not a floating browser
+/// or a Workplane tile.
+fn split_peers(app: &Tern, id: u64) -> Option<&[(u64, crate::layout::Rect)]> {
+	let (_, panes) = app.stage.laid()?;
+	panes.iter().any(|&(p, _)| p == id).then_some(panes)
+}
+
 fn transfers(app: &Tern, id: u64) -> stencil_kit::browser::TabTransfers {
 	use stencil_kit::browser::TabTransfers::{Both, Off, Receive};
 
-	let Some((_, panes)) = app.stage.laid() else {
+	let Some(panes) = split_peers(app, id) else {
 		return Off;
 	};
-	if app.automation.drives(id) || !panes.iter().any(|&(p, _)| p == id) || app.session.is_pip(id) {
+	if app.automation.drives(id) {
 		return Off;
 	}
 	for &(peer, _) in panes {
