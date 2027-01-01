@@ -363,8 +363,8 @@ pub(super) enum StripDrop {
 }
 
 pub(super) fn pane_gap(app: &Tern, from: u64, to: u64, ev: &Event) -> Option<StripDrop> {
-	// A parked card and a Shift-drag are always layout operations.
-	if app.session.parked(from) || app.pane_drag.layout_only() {
+	// Workplane tiles have their own landing rules, not a split's strip.
+	if app.session.parked(from) || app.pane_drag.layout_only() || app.session.on_plane(to) {
 		return None;
 	}
 	app.session.pane(from)?.tabs()?;

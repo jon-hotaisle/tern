@@ -9,8 +9,9 @@
 //! can merge into another tab (its own tab closes). A press on a handle,
 //! mouse, pen or finger, arms the drag; past [`THRESHOLD`] px of travel the
 //! pane leaves as a system drag (`Document::start_drag`, HTML5 semantics)
-//! carrying `tern-pane:<id>` text, which on iOS, Android and the web stays
-//! inside the window, following the press. A click on the grip (no drag) opens
+//! carrying `tern-pane:<id>` text. On iOS, Android, the web, and for
+//! browser grips on Windows, it follows the press inside the window.
+//! A click on the grip (no drag) opens
 //! the pane menu under it ([`menus::grip_menu`](super::menus::grip_menu)).
 //!
 //! **Targets.** While the drag is over another pane of the tab, a
@@ -565,6 +566,14 @@ fn pointermove_at(app: &mut Tern, x: f32, y: f32) {
 	app.pane_drag.press = None;
 	app.edited();
 	start(app, dragged);
+	// WebView2's child window owns native OLE drops. Keep a browser grip
+	// on the captured pointer, so the document sees it even over a page.
+	if cfg!(windows)
+		&& let Dragged::Pane(id) = dragged
+		&& app.session.pane(id).is_some_and(|p| p.tabs().is_some())
+	{
+		app.ui.drag_inside();
+	}
 }
 
 /// Starts the system drag of `dragged`, from a handle's press past the
