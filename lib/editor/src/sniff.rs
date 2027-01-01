@@ -28,7 +28,9 @@ pub fn binary_model(path: &Path, bytes: &[u8]) -> bool {
 		None if FileType::from_path(path) == Some(FileType::Pcd) => b"DATA".as_slice(),
 		_ => return false,
 	};
-	for line in head.split(|&b| b == b'\n') {
+	// The hub has a larger first block than the signature window; a long
+	// ASCII comment can put the encoding declaration beyond that window.
+	for line in bytes.split(|&b| b == b'\n') {
 		let mut words = line
 			.split(u8::is_ascii_whitespace)
 			.filter(|s| !s.is_empty());

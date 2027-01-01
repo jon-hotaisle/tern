@@ -532,6 +532,36 @@ fn opening_as_text_after_hex_restores_text_for_the_next_source_file() {
 }
 
 #[test]
+fn choosing_text_before_the_first_reply_replaces_the_remembered_hex_view() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let first = file_in(dir.path(), "pending.rs", "fn main() {}\n");
+	app.session.remember_file_mode(&first.path, Mode::Hex);
+	let id = open_row(&mut app, &first, Where::Tab);
+	action(&mut app, id, FileAction::ViewAsText);
+	until_text(&mut app, id, "fn main() {}\n");
+	let next = file_in(dir.path(), "next.rs", "fn other() {}\n");
+	let next = open_row(&mut app, &next, Where::Tab);
+	until_text(&mut app, next, "fn other() {}\n");
+	assert_eq!(app.session.pane(next).unwrap().file().unwrap().mode, Mode::Text);
+}
+
+#[test]
+fn a_long_ascii_point_cloud_header_does_not_hide_its_source() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let contents = format!(
+		"# .PCD v0.7\n# {}\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nPOINTS 1\nDATA ascii\n1 2 3\n",
+		"x".repeat(stencil_editor::SNIFF_LEN)
+	);
+	let cloud = file_in(dir.path(), "cloud.pcd", &contents);
+	app.session.remember_file_mode(&cloud.path, Mode::Text);
+	let id = open_row(&mut app, &cloud, Where::Tab);
+	until_text(&mut app, id, &contents);
+	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Text);
+}
+
+#[test]
 fn viewing_markdown_as_text_from_hex_chooses_source_for_the_next_file() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());
