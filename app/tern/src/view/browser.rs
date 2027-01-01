@@ -1732,6 +1732,12 @@ mod tests {
 		app.ui
 			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		app.ui
+			.handle_input(InputEvent::PointerUp { x: x + 24.0, y, button, pointer, mods });
+		app.drain_deferred();
+		assert_eq!(app.session.pane(id).unwrap().tabs().unwrap().shown_index(), 15);
+		app.ui
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		app.ui
 			.handle_input(InputEvent::PointerMove { x, y: y + 5.0, pointer, mods });
 		app.ui
 			.handle_input(InputEvent::PointerUp { x, y: y + 5.0, button, pointer, mods });
@@ -1741,6 +1747,8 @@ mod tests {
 		let plus = part(&app.ui, root, ".kit-web-new").unwrap();
 		stencil_kit::browser::mark_drop(&mut app.ui, plus, true);
 		assert!(app.ui.rect(plus).raw().right() <= app.ui.rect(strip).raw().right());
+		stencil_kit::browser::mark_drop(&mut app.ui, plus, false);
+		assert_eq!(app.ui.node(strip).scroll.x, 0.0);
 	}
 
 	#[test]

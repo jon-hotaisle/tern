@@ -1824,8 +1824,19 @@ impl TabView {
 			let TabOwner(root, key) = owner(doc, p_root);
 			press_tab(doc, root, key, ev);
 		});
+		// An overflowing strip leaves taps to the touch recognizer, which
+		// also rejects swipes whose travel arrives only on lift.
+		ui.on_event(h_root, EventKind::Click, move |doc, ev| {
+			if ev.pointer.kind == stencil_ui::PointerType::Touch {
+				let TabOwner(root, key) = owner(doc, p_root);
+				if view_ref(doc, root).is_some_and(|view| view.tabs.shown_key() != key) {
+					edit_tabs(doc, root, TabEdit::Select(key));
+				}
+			}
+		});
 		ui.on_event(h_x, EventKind::PointerDown, |_, ev| ev.stop());
-		ui.on_event(h_x, EventKind::Click, move |doc, _| {
+		ui.on_event(h_x, EventKind::Click, move |doc, ev| {
+			ev.stop();
 			let TabOwner(root, key) = owner(doc, p_root);
 			edit_tabs(doc, root, TabEdit::Close(key));
 		});
@@ -2466,18 +2477,27 @@ fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usiz
 	Some((to, at, marker))
 }
 
+/// Where the strip was before temporarily showing the append marker.
+struct AppendScroll(f32);
+
 /// Makes room at the insertion point from [`BrowserView::tab_gap`].
 pub fn mark_drop(doc: &mut Document, node: NodeId, on: bool) {
 	doc.toggle_class(node, "drop-before", on);
 	// An append over the page marks the +, which can be offscreen.
 	// Don't move the strip under a pointer choosing a particular gap.
-	if on
-		&& doc.has_class(node, "kit-web-new")
+	if doc.has_class(node, "kit-web-new")
 		&& let Some(strip) = doc.parent(node)
 	{
 		let end = doc.max_scroll(strip).x;
-		if end > 0.0 {
+		let current = doc.node(strip).scroll.x;
+		if on && current < end {
+			doc.set_state(node, AppendScroll(current));
 			doc.set_scroll(strip, end, 0.0);
+		} else if !on
+			&& let Some(AppendScroll(start)) = doc.take_state(node)
+			&& current == end
+		{
+			doc.set_scroll(strip, start, 0.0);
 		}
 	}
 }
@@ -2587,6 +2607,7 @@ pub fn cancel_tab_drag(doc: &mut Document) -> bool {
 		return false;
 	}
 	drop_tab(doc, root, None);
+	doc.deny_click();
 	doc.release_pointer_capture();
 	true
 }
@@ -2596,6 +2617,11 @@ pub fn cancel_tab_drag(doc: &mut Document) -> bool {
 fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 	let action = with_view(doc, root, |ui, view| {
 		let drag = view.drag.take()?;
+		// Hit-test while the gap is still visible. Removing its marker
+		// can scroll the destination back underneath the pointer.
+		let landing = ev
+			.filter(|_| view.transfers == TabTransfers::Both && drag.arm.active())
+			.and_then(|ev| destination(ui, root, ev));
 		ui.remove_class(view.strip, "transferring");
 		if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
 			mark_drop(ui, old, false);
@@ -2603,7 +2629,7 @@ fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 		let tab = view.views.iter().find(|t| t.key == drag.key)?;
 		ui.remove_class(tab.head, "drag");
 		ui.style(tab.head).clear(P::Transform);
-		let Some(ev) = ev else {
+		if ev.is_none() {
 			let origin = drag.origin.min(view.tabs.len() - 1);
 			if view.tabs.index(drag.key)? == origin {
 				return None;
@@ -2611,19 +2637,8 @@ fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 			let edit = TabEdit::Move(drag.key, origin);
 			view.edit(ui, edit);
 			return Some(BrowserAction::EditTabs(edit));
-		};
-		if !drag.arm.active()
-			&& ev.pointer.kind == stencil_ui::PointerType::Touch
-			&& view.tabs.shown_key() != drag.key
-		{
-			let edit = TabEdit::Select(drag.key);
-			view.edit(ui, edit);
-			return Some(BrowserAction::EditTabs(edit));
 		}
-		if view.transfers != TabTransfers::Both || !drag.arm.active() {
-			return None;
-		}
-		let (to, at, _) = destination(ui, root, ev)?;
+		let (to, at, _) = landing?;
 		Some(BrowserAction::Transfer { tab: drag.key, to, at })
 	});
 	if let Some(Some(action)) = action {
