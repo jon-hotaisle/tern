@@ -71,17 +71,17 @@ pub(super) const NOT_FOUND: NSUInteger = isize::MAX as NSUInteger;
 pub struct ViewConfig {
 	/// Topbar height the traffic lights are centered in (the app may change
 	/// it, [`Host::set_titlebar_height`](crate::Host::set_titlebar_height)).
-	pub titlebar_height: Cell<f64>,
+	pub titlebar_height:  Cell<f64>,
 	/// Left edge of the close button.
 	pub traffic_lights_x: f64,
 	/// sRGB background shown by the layer before the first frame.
-	pub background: stencil_color::Rgba,
+	pub background:       stencil_color::Rgba,
 	/// The system title bar, native traffic lights in the topbar, the app's
 	/// own, or none.
-	pub chrome: Chrome,
+	pub chrome:           Chrome,
 	/// A vibrancy material or the desktop ([`Chrome::Bare`]) shows through:
 	/// the view and its layer are non-opaque over a clear background.
-	pub translucent: bool,
+	pub translucent:      bool,
 	/// Whether AppKit displays caret accessories for this text input client.
 	pub text_accessories: bool,
 }
@@ -92,7 +92,7 @@ pub struct ViewConfig {
 #[derive(Default)]
 struct FullScreen {
 	/// Entering or in full screen.
-	on: Cell<bool>,
+	on:    Cell<bool>,
 	/// Entering or leaving it.
 	moves: Cell<bool>,
 	/// Asked to toggle, not started yet.
@@ -120,7 +120,7 @@ impl FullScreen {
 /// The app together with the host handle it is called with.
 pub struct Client {
 	/// The application.
-	app: Box<dyn App>,
+	app:  Box<dyn App>,
 	/// The handle passed to every callback.
 	host: Host,
 }
@@ -170,13 +170,13 @@ enum Clock {
 	/// seconds while not `paused` (its fire date is in the distant future
 	/// then).
 	Timer {
-		timer: Retained<NSTimer>,
+		timer:    Retained<NSTimer>,
 		interval: f64,
-		paused: Cell<bool>,
+		paused:   Cell<bool>,
 		/// When the tick due as it paused was to fire (seconds since the
 		/// reference date): resuming never ticks sooner, so requests between
 		/// ticks keep to the interval.
-		next: Cell<f64>,
+		next:     Cell<f64>,
 	},
 }
 
@@ -457,13 +457,13 @@ pub struct ViewIvars {
 #[derive(Clone, Copy, Default)]
 struct Fingers {
 	/// The last three-touch centroid (trackpad points, y down).
-	last: Option<DVec2>,
+	last:       Option<DVec2>,
 	/// A page owns the trackpad scroll, including the flick's momentum.
-	scrolling: bool,
+	scrolling:  bool,
 	/// This trio already scrolled or dragged, even if the wheel ended first.
 	suppressed: bool,
 	/// AppKit can repeat a suppressed trio as a discrete swipe after lift.
-	repeat: bool,
+	repeat:     bool,
 }
 
 impl Fingers {
@@ -2150,9 +2150,9 @@ impl StencilView {
 		let mask = info.draggingSourceOperationMask();
 		target.update(mask);
 		self.dispatch(Event::DragOver {
-			pos: self.drag_pos(info),
+			pos:     self.drag_pos(info),
 			allowed: drag::ops(mask),
-			mods: self.modifiers(NSEvent::modifierFlags_class()),
+			mods:    self.modifiers(NSEvent::modifierFlags_class()),
 		});
 		target.reply()
 	}
@@ -3097,8 +3097,8 @@ impl StencilView {
 	fn pointer_moved(&self, event: &NSEvent) {
 		if self.ivars().pointer_locked.get() {
 			let delta = Event::PointerDelta {
-				dx: event.deltaX(),
-				dy: event.deltaY(),
+				dx:   event.deltaX(),
+				dy:   event.deltaY(),
 				mods: self.modifiers(event.modifierFlags()),
 			};
 			self.dispatch_ns(event, delta);
@@ -3110,10 +3110,10 @@ impl StencilView {
 			self.ivars().applied_cursor.set(None);
 		}
 		let moved = Event::PointerMove {
-			pos: self.event_pos(event),
+			pos:     self.event_pos(event),
 			pressed: NSEvent::pressedMouseButtons() & 0b111 != 0,
 			pointer: input::pointer(event),
-			mods: self.modifiers(event.modifierFlags()),
+			mods:    self.modifiers(event.modifierFlags()),
 		};
 		self.dispatch_ns(event, moved);
 	}
