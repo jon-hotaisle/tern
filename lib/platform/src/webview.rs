@@ -839,6 +839,8 @@ function hover(event) {
 	}
 }
 addEventListener('pointerover', hover, true);
+// A click can stay on the same link without navigating or crossing its edge.
+addEventListener('pointerup', hover, true);
 addEventListener('pointermove', event => {
 	// Boundary events between descendants of one shadow host stay inside it.
 	if (event.target.shadowRoot) hover(event);
