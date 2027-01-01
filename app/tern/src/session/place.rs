@@ -199,6 +199,7 @@ pub(crate) fn target_for_head(
 					h.starts_with(b"\xff\xfe")
 						|| h.starts_with(b"\xfe\xff")
 						|| stencil_filetype::sniff_binary(h)
+						|| std::str::from_utf8(h).is_err_and(|err| err.error_len().is_some())
 				}) {
 					TargetKind::File
 				} else {
@@ -385,7 +386,7 @@ mod target_tests {
 		assert_eq!(classify_target(&csv, false, &settings), TargetKind::File);
 		assert_eq!(classify_target(&events, false, &settings), TargetKind::Sqlite);
 		assert_eq!(classify_target(&events, true, &settings), TargetKind::File);
-		for bytes in [b"\xff\xfe{\0}\0", b"\xfe\xff\0{\0}"] {
+		for bytes in [b"\xff\xfe{\0}\0".as_slice(), b"\xfe\xff\0{\0}", b"{\"name\":\"caf\xe9\"}\n"] {
 			std::fs::write(&events, bytes).unwrap();
 			assert_eq!(classify_target(&events, false, &settings), TargetKind::File);
 		}

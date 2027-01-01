@@ -279,6 +279,15 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 				.text
 				.floor_char(text.text.len().min(stencil_filetype::HEAD_BYTES));
 			let head = text.text.text(0..n);
+			// A held rope is already decoded. Don't mistake that prefix for
+			// the bytes the UTF-8-only JSON reader will see on disk.
+			let mut route = route;
+			if !std::ptr::eq(text.meta.stored.encoding, stencil_textbuf::encoding::UTF_8)
+				&& (stencil_db::format::JSONL.names(&open.file.path)
+					|| stencil_db::format::JSON_ARRAY.names(&open.file.path))
+			{
+				route.mode = Some(Mode::Source);
+			}
 			bind_target(app, opened.id, open.file.clone(), route, Some(head.as_bytes()));
 		} else if let Some(bytes) = held.and_then(|d| {
 			d.head.clone().or_else(|| {

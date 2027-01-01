@@ -291,7 +291,7 @@ pub struct Session {
 	pub files:             crate::filetree::Files,
 	/// Last validated view choice by format, in click order rather than read
 	/// order.
-	file_choices:          stencil_hash::HashMap<String, file::ModeChoice>,
+	file_choices:          stencil_hash::HashMap<String, (u64, Option<stencil_code::Mode>)>,
 	/// Reviews' comments and reviewed files per repository
 	/// ([`crate::reviews`]).
 	pub reviews:           crate::reviews::Reviews,
@@ -4875,7 +4875,9 @@ impl Session {
 	/// Re-reads the saved settings (a hand-edited `settings.json`).
 	pub fn reload_settings(&mut self) {
 		if !self.ephemeral {
-			self.settings = Settings::load();
+			let settings = Settings::load();
+			self.reconcile_file_choices(&settings.files);
+			self.settings = settings;
 			#[cfg(native)]
 			{
 				self.preferences = crate::settings::Preferences::from(&self.settings);
@@ -4894,6 +4896,7 @@ impl Session {
 		{
 			self.preferences = crate::settings::Preferences::from(&settings);
 		}
+		self.reconcile_file_choices(&settings.files);
 		let old = std::mem::replace(&mut self.settings, settings);
 		self.apply_reloaded();
 		Some(old)
@@ -4924,7 +4927,6 @@ impl Session {
 
 	/// Puts settings just read or taken on in effect.
 	fn apply_reloaded(&mut self) {
-		self.reconcile_file_choices();
 		self.repos.configure(&self.settings.git);
 		#[cfg(desktop)]
 		self.agents.configure(&self.settings.agents);

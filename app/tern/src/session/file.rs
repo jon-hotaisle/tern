@@ -870,9 +870,13 @@ pub(crate) struct ModeChoice {
 }
 
 impl ModeChoice {
-	pub(crate) fn new(files: &FileSettings, path: &Path, mode: Mode) -> Self {
+	fn next_order() -> u64 {
 		static NEXT: AtomicU64 = AtomicU64::new(0);
-		Self { mode, order: NEXT.fetch_add(1, Ordering::Relaxed), previous: files.file_mode(path) }
+		NEXT.fetch_add(1, Ordering::Relaxed)
+	}
+
+	pub(crate) fn new(files: &FileSettings, path: &Path, mode: Mode) -> Self {
+		Self { mode, order: Self::next_order(), previous: files.file_mode(path) }
 	}
 }
 
@@ -1232,17 +1236,24 @@ impl Session {
 		self.touch();
 	}
 
-	/// After an external settings change, a value restored to an old local
-	/// choice must not be mistaken for a read that just finished here.
-	pub(super) fn reconcile_file_choices(&mut self) {
-		self.file_choices.retain(|key, last| {
-			self
-				.settings
-				.files
-				.view_modes
-				.get(key)
-				.is_some_and(|v| Mode::parse(v) == Some(last.mode))
-		});
+	/// Order external changes alongside local clicks, even if another
+	/// window removes a preference or restores its previous value.
+	pub(super) fn reconcile_file_choices(&mut self, next: &FileSettings) {
+		let old = &self.settings.files.view_modes;
+		for (key, mode) in &next.view_modes {
+			if old.get(key) != Some(mode) {
+				self
+					.file_choices
+					.insert(key.clone(), (ModeChoice::next_order(), Mode::parse(mode)));
+			}
+		}
+		for key in old.keys() {
+			if !next.view_modes.contains_key(key) {
+				self
+					.file_choices
+					.insert(key.clone(), (ModeChoice::next_order(), None));
+			}
+		}
 	}
 
 	/// A slow read must not undo a newer valid choice. A rejected choice
@@ -1255,12 +1266,14 @@ impl Session {
 			.get(&key)
 			.and_then(|v| Mode::parse(v));
 		let last = self.file_choices.get(&key);
-		if last.is_some_and(|c| c.order >= choice.order)
-			|| (current != choice.previous && !last.is_some_and(|c| Some(c.mode) == current))
+		if last.is_some_and(|&(order, _)| order >= choice.order)
+			|| (current != choice.previous && !last.is_some_and(|&(_, mode)| mode == current))
 		{
 			return;
 		}
-		self.file_choices.insert(key.clone(), choice);
+		self
+			.file_choices
+			.insert(key.clone(), (choice.order, Some(choice.mode)));
 		if current != Some(choice.mode) {
 			self
 				.settings
@@ -2035,17 +2048,13 @@ mod tests {
 		let mut s = session();
 		let path = Path::new("readme.md");
 		s.remember_file_mode(path, Mode::Source);
-		s.settings
-			.files
-			.view_modes
-			.insert("md".into(), "hex".into());
-		s.apply_reloaded();
 		let pending = ModeChoice::new(&s.settings.files, path, Mode::Rendered);
-		s.settings
-			.files
-			.view_modes
-			.insert("md".into(), "source".into());
-		s.apply_reloaded();
+		for mode in ["hex", "source"] {
+			let mut next = s.settings.files.clone();
+			next.view_modes.insert("md".into(), mode.into());
+			s.reconcile_file_choices(&next);
+			s.settings.files = next;
+		}
 		s.settle_file_mode(path, Kind::Markdown, pending, true);
 		assert_eq!(s.settings.files.file_mode(path), Some(Mode::Source));
 	}
