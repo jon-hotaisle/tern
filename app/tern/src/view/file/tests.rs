@@ -562,6 +562,24 @@ fn a_long_ascii_point_cloud_header_does_not_hide_its_source() {
 }
 
 #[test]
+fn an_object_array_can_return_to_table_after_choosing_json_source() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let text = r#"[{"id":1}]"#;
+	let file = file_in(dir.path(), "records.json", text);
+	app.session.remember_file_mode(&file.path, Mode::Source);
+	let id = open_row(&mut app, &file, Where::Tab);
+	until_text(&mut app, id, text);
+	assert!(record::offers_table(app.files.doc_of_block(id).unwrap()));
+	editor_host::mode(&mut app, id, Mode::Table);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Table));
+	let plain = file_in(dir.path(), "object.json", r#"{"id":1}"#);
+	let other = open_row(&mut app, &plain, Where::Tab);
+	until_text(&mut app, other, r#"{"id":1}"#);
+	assert!(!record::offers_table(app.files.doc_of_block(other).unwrap()));
+}
+
+#[test]
 fn viewing_markdown_as_text_from_hex_chooses_source_for_the_next_file() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());

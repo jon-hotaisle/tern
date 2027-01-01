@@ -180,11 +180,7 @@ impl Reaction for FilePane {
 			markdown_editing: settings.files.markdown_editing || block.is_note(),
 			..editor_prefs(settings, files)
 		};
-		let table = if block.kind == Kind::Data {
-			stencil_db::format::JSONL.names(&block.file.path)
-		} else {
-			record::offers_table(doc)
-		};
+		let table = record::offers_table(doc);
 		let page = opening::has_page(doc);
 		let trail = if block.is_note() {
 			Vec::new()

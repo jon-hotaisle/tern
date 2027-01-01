@@ -191,7 +191,9 @@ pub(crate) fn target_for_head(
 		// opt in or out; binary headers and source links take precedence.
 		return match settings.files.file_mode(path) {
 			Some(Mode::Text | Mode::Source | Mode::Outline | Mode::Hex) => TargetKind::File,
-			Some(Mode::Table) if primary == FileType::Jsonl => TargetKind::Sqlite,
+			Some(Mode::Table) if matches!(primary, FileType::Jsonl | FileType::Json) => {
+				TargetKind::Sqlite
+			},
 			_ if primary != FileType::Jsonl => TargetKind::TextTable,
 			_ if settings.sqlite.configured_name(path) => TargetKind::Sqlite,
 			_ => TargetKind::File,

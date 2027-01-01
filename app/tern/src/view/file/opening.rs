@@ -453,6 +453,8 @@ pub(in crate::view) fn show_source(app: &mut Tern, id: u64) {
 	let Some(page) = app.session.page_file(id) else {
 		return;
 	};
+	// A later choice in another block wins, even if this lookup is slow.
+	app.session.remember_file_mode(&page.path, Mode::Text);
 	look_up(app, page.clone(), move |app, file, kind| {
 		if app.session.page_file(id).as_ref() != Some(&page) {
 			// It went to another page, or closed, meanwhile.
@@ -468,7 +470,6 @@ pub(in crate::view) fn show_source(app: &mut Tern, id: u64) {
 			);
 			return;
 		}
-		app.session.remember_file_mode(&file.path, Mode::Text);
 		let tabs = app.session.pane(id).and_then(Pane::tabs);
 		if tabs.is_some_and(|tabs| tabs.len() > 1) {
 			app.session.focus(id);
