@@ -607,6 +607,11 @@ impl Fingers {
 			};
 			return Some((phase, DVec2::ZERO));
 		}
+		// A third contact can bounce back while AppKit is still deciding
+		// the previous lift. It cannot start a second swipe in that batch.
+		if self.lift.is_some() {
+			return None;
+		}
 		let at = centroid();
 		let last = self.last.replace(at);
 		if last.is_none() {
@@ -3130,11 +3135,6 @@ impl StencilView {
 			.iter()
 			.filter(|t| !t.isResting())
 			.collect();
-		if touches.len() == 3
-			&& let Some(lift) = iv.fingers.get().lift
-		{
-			self.finish_lift(lift.at);
-		}
 		let mut fingers = iv.fingers.get();
 		let step = fingers.step(touches.len(), canceled, NSEvent::pressedMouseButtons() != 0, || {
 			let size = touches[0].deviceSize();
@@ -3502,10 +3502,11 @@ mod tests {
 				assert_eq!(f.step(3, false, false, || DVec2::ZERO), Some((Began, DVec2::ZERO)));
 				let travel = DVec2::new(0.0, 130.0);
 				assert_eq!(f.step(3, false, false, || travel), Some((Changed, travel)));
-				let (phase, _) = f.step(0, false, false, || unreachable!()).unwrap();
+				let (phase, _) = f.step(2, false, false, || unreachable!()).unwrap();
 				assert!(f.record_lift(phase, at, Vec2::ZERO));
 			};
 			swipe(&mut fingers, 1.0);
+			assert_eq!(fingers.step(3, false, false, || DVec2::ZERO), None);
 			assert!(fingers.page_wheel(1, wheel, ScrollPhase::None, true));
 			assert!(!fingers.repeats_lift(1.001, crate::SwipeDirection::Right));
 			assert!(fingers.repeats_lift(1.002, crate::SwipeDirection::Down));
