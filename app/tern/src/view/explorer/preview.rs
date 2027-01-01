@@ -245,7 +245,7 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 	let kind = file::shown_kind(&app.session.settings, Kind::guess(&target.path));
 	let rendered = app.session.settings.files.markdown_rendered;
 	let mode =
-		crate::session::file::opening_mode(kind, &target.path, &app.session.settings.files, None);
+		crate::session::file::preview_mode(kind, &target.path, &app.session.settings.files, None);
 	let headless = app.session.ephemeral();
 
 	let seq = {
@@ -515,10 +515,12 @@ fn set_kind(app: &mut Tern, pane_id: u64, kind: Kind) {
 				.mode
 				.filter(|m| kind.modes(rendered).contains(m))
 				.or_else(|| {
-					app.session
-						.settings
-						.files
-						.preferred_mode(kind, &pv.target.as_ref()?.path)
+					Some(crate::session::file::preview_mode(
+						kind,
+						&pv.target.as_ref()?.path,
+						&app.session.settings.files,
+						None,
+					))
 				})
 				.unwrap_or_else(|| kind.default_mode(rendered));
 			handle.with_view(ui, |ui, fv| fv.set_kind(ui, kind, mode));

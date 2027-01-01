@@ -865,6 +865,22 @@ pub(crate) fn opening_mode(
 	line.map_or(mode, |line| line_mode(kind, path, mode, line))
 }
 
+/// Previews only have a text document for text kinds. A file block's
+/// explicit "Open as Text Anyway" cannot turn a byte preview into one.
+pub(crate) fn preview_mode(
+	kind: Kind,
+	path: &Path,
+	files: &FileSettings,
+	line: Option<LineRange>,
+) -> Mode {
+	let mode = opening_mode(kind, path, files, line);
+	if !kind.is_text() && mode.is_text() {
+		kind.default_mode(files.markdown_rendered)
+	} else {
+		mode
+	}
+}
+
 /// The mode a link to `line` shows a `kind` file at `path` in, from `mode`.
 ///
 /// That is `mode` itself, or the source when `mode` has nothing to show for
@@ -1880,6 +1896,15 @@ mod tests {
 		let a = open(&mut s, "/tmp/a.rs", Where::Split(shell, Dir::Left));
 		assert_eq!(s.tab().expect("tab").root.leaves(), [a.id, shell, other.id]);
 		assert_eq!(s.focus_id(), Some(a.id));
+	}
+
+	#[test]
+	fn a_binary_preview_has_no_text_even_when_its_extension_normally_shows_text() {
+		let mut s = session();
+		let path = Path::new("other.rs");
+		s.remember_file_mode(path, Mode::Text);
+		assert_eq!(preview_mode(Kind::Hex, path, &s.settings.files, None), Mode::Hex);
+		assert_eq!(preview_mode(Kind::Code, path, &s.settings.files, None), Mode::Text);
 	}
 
 	#[test]

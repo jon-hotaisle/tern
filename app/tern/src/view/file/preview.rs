@@ -85,7 +85,7 @@ pub(in crate::view) fn preview_file(
 		let kind = stencil_editor::sniff(&file.path, &head);
 		// A player gets a path or stream, neither of which can feed Hex.
 		// Use the bounded binary preview instead of copying the whole movie.
-		let kind = if matches!(kind, Kind::Audio | Kind::Video)
+		let kind = if matches!(kind, Kind::Audio | Kind::Video | Kind::External)
 			&& app.session.settings.files.file_mode(&file.path) == Some(Mode::Hex)
 		{
 			Kind::Hex

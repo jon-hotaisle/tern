@@ -67,7 +67,7 @@ use super::{
 	file::{self, FileRef, Open, TEXT_BYTES, Where},
 };
 use crate::{
-	session::file::opening_mode,
+	session::file::preview_mode,
 	settings::{FileSettings, FilesSide},
 };
 
@@ -124,10 +124,10 @@ enum Target {
 
 impl Target {
 	/// The mode the peek shows it in once it is known to be `kind`: a
-	/// link's lines in one that has them ([`opening_mode`]).
+	/// link's lines in one that has them ([`preview_mode`]).
 	fn mode(&self, kind: Kind, settings: &FileSettings) -> Mode {
 		match self {
-			Self::File(file, line, _) => opening_mode(kind, &file.path, settings, *line),
+			Self::File(file, line, _) => preview_mode(kind, &file.path, settings, *line),
 			Self::Url(_) => kind.default_mode(settings.markdown_rendered),
 		}
 	}
@@ -757,7 +757,7 @@ fn show_row(
 	let kind = file::shown_kind(&app.session.settings, Kind::guess(&file.path));
 	let label = tr!("stage.quicklook.peek_2", name = AsRef::<str>::as_ref(&name));
 	let rendered = app.session.settings.files.markdown_rendered;
-	let mode = opening_mode(kind, &file.path, &app.session.settings.files, None);
+	let mode = preview_mode(kind, &file.path, &app.session.settings.files, None);
 	let ui = &mut app.ui;
 	// The card's own nodes: the kept shell's, back on the document where a
 	// new card is put, else mounted.
