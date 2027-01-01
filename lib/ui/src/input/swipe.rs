@@ -124,7 +124,7 @@ pub(super) enum Fingers {
 	},
 	/// When the raw swipe ended. AppKit may immediately repeat it as a
 	/// discrete swipe, but a later discrete-only gesture is independent.
-	Ended(f64),
+	Ended(f64, SwipeDirection),
 }
 
 /// A `Swipe` of `kind` and `phase` at `target` with `progress`.
@@ -264,7 +264,7 @@ pub(super) fn two_fingers(doc: &mut Document, wheel: &Wheel) -> bool {
 			doc.input.fingers = Fingers::Scrolled;
 			cancel_fingers(doc, state, wheel.pos)
 		},
-		Fingers::Idle | Fingers::Scrolled | Fingers::Ended(_) => false,
+		Fingers::Idle | Fingers::Scrolled | Fingers::Ended(..) => false,
 	}
 }
 
@@ -432,9 +432,9 @@ pub(super) fn discrete(
 	pos: Vec2,
 	direction: SwipeDirection,
 ) -> bool {
-	if let Fingers::Ended(at) = doc.input.fingers {
-		doc.input.fingers = Fingers::Idle;
-		if doc.now - at < 200.0 {
+	if let Fingers::Ended(at, previous) = doc.input.fingers {
+		if direction == previous && doc.now - at < 200.0 {
+			doc.input.fingers = Fingers::Idle;
 			return true;
 		}
 	}
@@ -533,11 +533,19 @@ pub(super) fn fingers(
 		// Even if the host suppressed the gesture from the outset, a
 		// discrete repeat after lift still belongs to the canceled trio.
 		(ScrollPhase::Canceled, _) => {
-			doc.input.fingers = Fingers::Ended(doc.now);
+			// A canceled lift can carry the travel the host withheld. Do
+			// not mistake e.g. a mouse Back event for a vertical repeat.
+			doc.input.fingers = match state {
+				Fingers::Claimed { direction, .. } => Fingers::Ended(doc.now, direction),
+				_ if delta.length() >= s.fingers_decide => {
+					lean(s, delta).map_or(Fingers::Idle, |direction| Fingers::Ended(doc.now, direction))
+				},
+				_ => Fingers::Idle,
+			};
 			cancel_fingers(doc, state, pos)
 		},
 		(ScrollPhase::Ended, Fingers::Claimed { target, claimant, direction, travel, last }) => {
-			doc.input.fingers = Fingers::Ended(doc.now);
+			doc.input.fingers = Fingers::Ended(doc.now, direction);
 			let progress = (travel / s.distance).clamp(0.0, 1.0);
 			let end = if commits(s, progress, last) {
 				doc.input.swipe_claimed = true;
