@@ -71,17 +71,17 @@ pub(super) const NOT_FOUND: NSUInteger = isize::MAX as NSUInteger;
 pub struct ViewConfig {
 	/// Topbar height the traffic lights are centered in (the app may change
 	/// it, [`Host::set_titlebar_height`](crate::Host::set_titlebar_height)).
-	pub titlebar_height:  Cell<f64>,
+	pub titlebar_height: Cell<f64>,
 	/// Left edge of the close button.
 	pub traffic_lights_x: f64,
 	/// sRGB background shown by the layer before the first frame.
-	pub background:       stencil_color::Rgba,
+	pub background: stencil_color::Rgba,
 	/// The system title bar, native traffic lights in the topbar, the app's
 	/// own, or none.
-	pub chrome:           Chrome,
+	pub chrome: Chrome,
 	/// A vibrancy material or the desktop ([`Chrome::Bare`]) shows through:
 	/// the view and its layer are non-opaque over a clear background.
-	pub translucent:      bool,
+	pub translucent: bool,
 	/// Whether AppKit displays caret accessories for this text input client.
 	pub text_accessories: bool,
 }
@@ -92,7 +92,7 @@ pub struct ViewConfig {
 #[derive(Default)]
 struct FullScreen {
 	/// Entering or in full screen.
-	on:    Cell<bool>,
+	on: Cell<bool>,
 	/// Entering or leaving it.
 	moves: Cell<bool>,
 	/// Asked to toggle, not started yet.
@@ -120,7 +120,7 @@ impl FullScreen {
 /// The app together with the host handle it is called with.
 pub struct Client {
 	/// The application.
-	app:  Box<dyn App>,
+	app: Box<dyn App>,
 	/// The handle passed to every callback.
 	host: Host,
 }
@@ -170,13 +170,13 @@ enum Clock {
 	/// seconds while not `paused` (its fire date is in the distant future
 	/// then).
 	Timer {
-		timer:    Retained<NSTimer>,
+		timer: Retained<NSTimer>,
 		interval: f64,
-		paused:   Cell<bool>,
+		paused: Cell<bool>,
 		/// When the tick due as it paused was to fire (seconds since the
 		/// reference date): resuming never ticks sooner, so requests between
 		/// ticks keep to the interval.
-		next:     Cell<f64>,
+		next: Cell<f64>,
 	},
 }
 
@@ -457,11 +457,13 @@ pub struct ViewIvars {
 #[derive(Clone, Copy, Default)]
 struct Fingers {
 	/// The last three-touch centroid (trackpad points, y down).
-	last:       Option<DVec2>,
+	last: Option<DVec2>,
 	/// A page owns the trackpad scroll, including the flick's momentum.
-	scrolling:  bool,
+	scrolling: bool,
 	/// This trio already scrolled or dragged, even if the wheel ended first.
 	suppressed: bool,
+	/// AppKit can repeat a suppressed trio as a discrete swipe after lift.
+	repeat: bool,
 }
 
 impl Fingers {
@@ -482,12 +484,17 @@ impl Fingers {
 			phase
 		};
 		self.scrolling = match step {
-			ScrollPhase::Began => moved || momentum == ScrollPhase::Began,
+			// The first nonzero delta may come after the raw touches lift.
+			ScrollPhase::Began => true,
 			ScrollPhase::Changed => self.scrolling || moved,
 			_ => false,
 		};
 		(self.scrolling || (moved && matches!(step, ScrollPhase::Ended | ScrollPhase::Canceled)))
 			&& self.interrupt()
+	}
+
+	fn discrete(&mut self) -> bool {
+		!self.scrolling && !self.suppressed && !std::mem::take(&mut self.repeat)
 	}
 
 	fn step(
@@ -498,7 +505,7 @@ impl Fingers {
 		centroid: impl FnOnce() -> DVec2,
 	) -> Option<(ScrollPhase, DVec2)> {
 		if count != 3 || canceled {
-			self.suppressed = false;
+			self.repeat |= std::mem::take(&mut self.suppressed);
 			if count < 2 || canceled {
 				self.scrolling = false;
 			}
@@ -510,6 +517,7 @@ impl Fingers {
 			};
 			return Some((phase, DVec2::ZERO));
 		}
+		self.repeat = false;
 		if self.scrolling || dragging || self.suppressed {
 			self.suppressed = true;
 			return self
@@ -846,9 +854,10 @@ define_class!(
 		#[unsafe(method(swipeWithEvent:))]
 		fn swipe_with_event(&self, event: &NSEvent) {
 			// AppKit may follow raw touches with a discrete swipe.
-			let fingers = self.ivars().fingers.get();
-			if !fingers.scrolling && !fingers.suppressed
-				&& let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) {
+			let mut fingers = self.ivars().fingers.get();
+			let accept = fingers.discrete();
+			self.ivars().fingers.set(fingers);
+			if accept && let Some(direction) = swipe_direction(event.deltaX(), event.deltaY()) {
 				self.dispatch_ns(event, Event::Swipe { pos: self.event_pos(event), direction });
 			}
 		}
@@ -2141,9 +2150,9 @@ impl StencilView {
 		let mask = info.draggingSourceOperationMask();
 		target.update(mask);
 		self.dispatch(Event::DragOver {
-			pos:     self.drag_pos(info),
+			pos: self.drag_pos(info),
 			allowed: drag::ops(mask),
-			mods:    self.modifiers(NSEvent::modifierFlags_class()),
+			mods: self.modifiers(NSEvent::modifierFlags_class()),
 		});
 		target.reply()
 	}
@@ -3027,6 +3036,11 @@ impl StencilView {
 	/// the document's swipe arbitration. Observe it without scrolling the host.
 	#[cfg(feature = "webview")]
 	pub(super) fn page_wheel(&self, event: &NSEvent) {
+		// MayBegin is only a touch landing. Unlike a real Began it has
+		// not yet committed to scrolling instead of a three-finger swipe.
+		if event.phase() == objc2_app_kit::NSEventPhase::MayBegin {
+			return;
+		}
 		let phase = scroll_phase(event.phase());
 		let moved = event.hasPreciseScrollingDeltas()
 			&& (event.scrollingDeltaX() != 0.0 || event.scrollingDeltaY() != 0.0);
@@ -3083,8 +3097,8 @@ impl StencilView {
 	fn pointer_moved(&self, event: &NSEvent) {
 		if self.ivars().pointer_locked.get() {
 			let delta = Event::PointerDelta {
-				dx:   event.deltaX(),
-				dy:   event.deltaY(),
+				dx: event.deltaX(),
+				dy: event.deltaY(),
 				mods: self.modifiers(event.modifierFlags()),
 			};
 			self.dispatch_ns(event, delta);
@@ -3096,10 +3110,10 @@ impl StencilView {
 			self.ivars().applied_cursor.set(None);
 		}
 		let moved = Event::PointerMove {
-			pos:     self.event_pos(event),
+			pos: self.event_pos(event),
 			pressed: NSEvent::pressedMouseButtons() & 0b111 != 0,
 			pointer: input::pointer(event),
-			mods:    self.modifiers(event.modifierFlags()),
+			mods: self.modifiers(event.modifierFlags()),
 		};
 		self.dispatch_ns(event, moved);
 	}
@@ -3248,6 +3262,7 @@ mod tests {
 		assert!(!fingers.page_wheel(Ended, ScrollPhase::None, false));
 		assert_eq!(touch(&mut fingers, 3, 150.0), None);
 		assert_eq!(touch(&mut fingers, 0, 0.0), None);
+		assert!(!fingers.discrete(), "ignore the discrete repeat after lift");
 		// A quick upward flick coasts with no finger phase. Another
 		// contact mustn't pull the tab strip down between wheel events.
 		assert!(!fingers.page_wheel(ScrollPhase::None, Began, true));
@@ -3269,8 +3284,8 @@ mod tests {
 		let mut fingers = Fingers::default();
 		let touch = |f: &mut Fingers| f.step(3, false, false, || DVec2::ZERO);
 		assert_eq!(touch(&mut fingers), Some((ScrollPhase::Began, DVec2::ZERO)));
-		assert!(!fingers.page_wheel(ScrollPhase::Began, ScrollPhase::None, false));
-		assert!(fingers.page_wheel(ScrollPhase::Changed, ScrollPhase::None, true));
+		assert!(fingers.page_wheel(ScrollPhase::Began, ScrollPhase::None, false));
+		assert!(!fingers.page_wheel(ScrollPhase::Changed, ScrollPhase::None, true));
 		assert!(!fingers.page_wheel(ScrollPhase::Changed, ScrollPhase::None, true));
 		assert!(!fingers.page_wheel(ScrollPhase::Canceled, ScrollPhase::None, false));
 		assert_eq!(touch(&mut fingers), None);
@@ -3295,6 +3310,17 @@ mod tests {
 			assert!(fingers.page_wheel(phase, ScrollPhase::None, true));
 			assert_eq!(fingers.step(3, false, false, || DVec2::new(0.0, 130.0)), None);
 			assert_eq!(fingers.step(2, false, false, || unreachable!()), None);
+
+			// In the opposite order the zero-delta wheel start is enough:
+			// by the time lift arrives the host knows the page took over.
+			assert_eq!(
+				fingers.step(3, false, false, || DVec2::ZERO),
+				Some((ScrollPhase::Began, DVec2::ZERO))
+			);
+			assert!(fingers.page_wheel(ScrollPhase::Began, ScrollPhase::None, false));
+			assert_eq!(fingers.step(0, false, false, || unreachable!()), None);
+			assert!(!fingers.page_wheel(phase, ScrollPhase::None, true));
+			assert!(!fingers.discrete());
 		}
 	}
 
