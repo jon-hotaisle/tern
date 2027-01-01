@@ -347,10 +347,8 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 			_ => stencil_code::Kind::Markdown.default_mode(s.files.markdown_rendered),
 		},
 		|s, mode| {
-			if mode == Mode::Hex {
-				s.files.view_modes.insert("md".into(), mode.name().into());
-			} else {
-				s.files.view_modes.remove("md");
+			s.files.view_modes.insert("md".into(), mode.name().into());
+			if mode != Mode::Hex {
 				s.files.markdown_rendered = mode == Mode::Rendered;
 			}
 		},

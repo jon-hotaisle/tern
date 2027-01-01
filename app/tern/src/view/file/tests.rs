@@ -582,6 +582,18 @@ fn an_object_array_can_return_to_table_after_choosing_json_source() {
 }
 
 #[test]
+fn a_table_header_cannot_replace_source_chosen_during_open() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "events.jsonl", "{\"n\":1}\n");
+	app.session.remember_file_mode(&file.path, Mode::Table);
+	let id = open_row(&mut app, &file, Where::Tab);
+	editor_host::mode(&mut app, id, Mode::Source);
+	until_text(&mut app, id, "{\"n\":1}\n");
+	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Source);
+}
+
+#[test]
 fn the_markdown_shortcut_can_leave_a_remembered_hex_view() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());

@@ -369,6 +369,9 @@ pub(in crate::view) fn mode(app: &mut Tern, id: u64, mode: Mode) {
 		opening::show_page(app, id);
 		return;
 	}
+	// A choice in this block supersedes the original opener. Its late
+	// header must not replace the chosen editor with a table or page.
+	app.files.routes.remove(&id);
 	bind::choose_mode(app, id, false);
 	app.session.set_file_mode(id, mode);
 	if app
