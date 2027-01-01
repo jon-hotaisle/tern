@@ -830,9 +830,11 @@ impl FileSettings {
 	/// A viewer may offer fewer modes than a standalone block, or a file's
 	/// contents may disagree with its name.
 	pub(crate) fn preferred_mode(&self, kind: Kind, path: &Path) -> Option<Mode> {
-		self
-			.file_mode(path)
-			.filter(|m| kind.modes(true).contains(m))
+		let mode = match self.file_mode(path)? {
+			Mode::Text | Mode::Source => source_mode(kind),
+			mode => mode,
+		};
+		kind.modes(true).contains(&mode).then_some(mode)
 	}
 
 	fn mode_change(&self, path: &Path, mode: Mode) -> Option<(String, String)> {

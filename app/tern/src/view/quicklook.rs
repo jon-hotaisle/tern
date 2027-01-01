@@ -1678,7 +1678,7 @@ mod tests {
 
 	#[test]
 	fn a_model_preview_preserves_binary_vertex_bytes_even_without_nuls() {
-		let bytes = b"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nend_header\n\xcd\xcc\xcc=";
+		let bytes = b"ply\ncomment point\nformat  binary_little_endian 1.0\nelement vertex 1\nproperty float x\nend_header\n\xcd\xcc\xcc=";
 		let Ready::Bytes(shown, _) =
 			ready(bytes.to_vec(), "a.ply".into(), Kind::Model, bytes.len() as u64)
 		else {

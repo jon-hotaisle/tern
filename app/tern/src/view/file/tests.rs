@@ -1238,6 +1238,17 @@ fn explicit_source_survives_disabling_structured_views() {
 	until_text(&mut app, id, "n: 1\n");
 	let block = app.session.pane(id).unwrap().file().unwrap();
 	assert_eq!((block.kind, block.mode), (Kind::Code, Mode::Text));
+	action(&mut app, id, FileAction::ViewAsHex);
+	action(&mut app, id, FileAction::ViewAsText);
+	app.session.settings.files.structured = true;
+	let next = file_in(dir.path(), "another.yml", "a: 2\n");
+	assert_eq!(
+		app.session
+			.settings
+			.files
+			.preferred_mode(Kind::Data, &next.path),
+		Some(Mode::Source)
+	);
 }
 
 #[test]

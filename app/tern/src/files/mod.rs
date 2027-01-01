@@ -44,18 +44,33 @@ pub(crate) const fn accepts_text(kind: stencil_code::Kind) -> bool {
 /// Binary PLY coordinates need not contain a NUL. The format declaration
 /// comes before the vertex data and names its encoding explicitly.
 pub(crate) fn binary_ply(head: &[u8]) -> bool {
-	let mut lines = head.split(|&b| b == b'\n');
-	matches!(lines.next(), Some(b"ply" | b"ply\r"))
-		&& lines
-			.next()
-			.is_some_and(|line| line.starts_with(b"format binary_"))
+	let Some(header) = head
+		.strip_prefix(b"ply\n")
+		.or_else(|| head.strip_prefix(b"ply\r\n"))
+	else {
+		return false;
+	};
+	for line in header.split(|&b| b == b'\n') {
+		let mut words = line
+			.split(u8::is_ascii_whitespace)
+			.filter(|s| !s.is_empty());
+		match words.next() {
+			Some(b"format") => return words.next() != Some(b"ascii"),
+			Some(b"end_header") => break,
+			_ => {},
+		}
+	}
+	// An incomplete header is not evidence that the file is text.
+	true
 }
 
 /// Decide on the raw prefix, before a text decoder can change a signature or
 /// corrupt a binary that contains no NUL in its first block.
 pub(crate) fn requires_bytes(path: &std::path::Path, head: &[u8]) -> bool {
 	let head = &head[..head.len().min(stencil_editor::SNIFF_LEN)];
-	stencil_filetype::sniff_binary(head)
-		|| binary_ply(head)
-		|| !accepts_text(stencil_editor::sniff(path, head))
+	if stencil_filetype::sniff_binary(head) {
+		return true;
+	}
+	let kind = stencil_editor::sniff(path, head);
+	!accepts_text(kind) || kind == stencil_code::Kind::Model && binary_ply(head)
 }
