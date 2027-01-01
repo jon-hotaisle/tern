@@ -1588,8 +1588,14 @@ mod tests {
 			.into_iter()
 			.find(|row| row.command() == Some(Command::FontDown))
 			.expect("page zoom command");
+		// Closing the phone drawer can return focus to Find before the
+		// selected row runs. It still promised to zoom this page.
+		let font = app.session.settings.font_size;
+		Command::Find.run(&mut app);
+		assert!(super::super::find::has_focus(&app));
 		palette::run_found(&mut app, &down, "zoom");
 		assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.0);
+		assert_eq!(app.session.settings.font_size, font);
 	}
 
 	#[test]

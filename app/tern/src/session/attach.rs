@@ -4309,7 +4309,7 @@ fn follow_tabs(mine: &mut Tabs, theirs: &Tabs) {
 		})
 		.collect();
 	if let Some(followed) = Tabs::from_list(list, theirs.shown_key()) {
-		*mine = followed;
+		mine.follow(followed);
 	}
 }
 

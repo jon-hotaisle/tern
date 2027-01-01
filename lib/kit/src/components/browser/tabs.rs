@@ -73,6 +73,13 @@ impl Tabs {
 		Some(Self { list, shown, next })
 	}
 
+	/// Follows another window's tab list without recycling keys that
+	/// pending commands in this window may still refer to.
+	pub fn follow(&mut self, mut tabs: Self) {
+		tabs.next = tabs.next.max(self.next);
+		*self = tabs;
+	}
+
 	/// How many tabs there are (at least one).
 	#[expect(clippy::len_without_is_empty, reason = "never empty")]
 	pub const fn len(&self) -> usize {

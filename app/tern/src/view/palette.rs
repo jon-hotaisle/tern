@@ -2558,21 +2558,19 @@ fn ranked(app: &Tern, query: &str) -> Vec<Ranked> {
 /// palette's own, ranked as the palette ranks them.
 pub struct Found {
 	/// What choosing it does.
-	action:                  Action,
+	action:      Action,
+	/// Closing the drawer restores focus before it runs the selected row.
+	size_target: super::zoom::SizeTarget,
 	/// The group it lists under.
-	pub group:               String,
+	pub group:   String,
 	/// Its icon.
-	pub icon:                stencil_icons::AnyIcon,
+	pub icon:    stencil_icons::AnyIcon,
 	/// Its label.
-	pub label:               String,
+	pub label:   String,
 	/// The dim detail after it.
-	pub sub:                 String,
+	pub sub:     String,
 	/// The label's matched characters.
-	pub marks:               Vec<usize>,
-	/// The detail's matched characters.
-	pub(super) detail_marks: Vec<usize>,
-	/// Whether this file is listed under Recent.
-	pub(super) recent:       bool,
+	pub marks:   Vec<usize>,
 }
 
 impl Found {
@@ -2632,17 +2630,17 @@ pub fn find(app: &mut Tern, scope: Scope, query: &str) -> Vec<Found> {
 		start_walk(app);
 	}
 	app.palette.scope = scope;
+	let size_target = super::zoom::size_target(app);
 	ranked(app, query.trim())
 		.into_iter()
 		.map(|(item, marks, ..)| Found {
-			action:       item.action,
-			recent:       scope == Scope::Files && item.group == "Recent",
-			group:        shown_group(scope, item.action, item.group),
-			icon:         item.icon,
-			label:        item.label,
-			sub:          item.sub,
-			marks:        marks.label,
-			detail_marks: marks.detail,
+			action: item.action,
+			size_target,
+			group: shown_group(scope, item.action, item.group),
+			icon: item.icon,
+			label: item.label,
+			sub: item.sub,
+			marks,
 		})
 		.collect()
 }
@@ -2658,9 +2656,7 @@ pub const fn files_found(app: &Tern) -> usize {
 pub fn run_found(app: &mut Tern, found: &Found, query: &str) {
 	let input = app.palette.controller().input;
 	app.ui.set_input_value(input, query);
-	// The phone drawer is not a palette session. It has already closed,
-	// so commands can use their normal target.
-	choose_action(app, found.action, None, None);
+	choose_action(app, found.action, None, Some(found.size_target));
 }
 
 /// Refreshes the source without changing the scroll position.
