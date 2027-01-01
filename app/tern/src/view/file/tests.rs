@@ -724,6 +724,20 @@ fn viewing_markdown_as_text_from_hex_chooses_source_for_the_next_file() {
 }
 
 #[test]
+fn missing_html_cannot_change_the_default_view() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "gone.html", HTML);
+	let page = open_row(&mut app, &file, Where::Tab);
+	until_page(&mut app, page, &file);
+	std::fs::remove_file(&file.path).unwrap();
+	show_source(&mut app, page);
+	until(&mut app, "file lookup", |app| app.files.io.is_empty());
+	assert_eq!(app.session.page_file(page), Some(file.clone()));
+	assert_eq!(app.session.settings.files.file_mode(&file.path), None);
+}
+
+#[test]
 fn choosing_html_source_only_changes_new_pages() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());

@@ -1768,6 +1768,10 @@ mod tests {
 		handle.with_view(&mut app.ui, |ui, view| {
 			file::preview_bytes(ui, view, &Arc::from(&bytes[..]));
 			assert!(!ui.query_all(".ed-modes > *").unwrap().is_empty());
+			// If the prefix alone cannot confirm ASCII, the bounded source
+			// read cannot switch views even though the full mesh is text.
+			view.show_preview_bytes(ui, &Arc::from(&bytes[..]), b"ply\nformat ".len());
+			assert!(ui.query_all(".ed-modes > *").unwrap().is_empty());
 			let binary = b"ply\nformat binary_little_endian 1.0\nend_header\n";
 			file::preview_bytes(ui, view, &Arc::from(&binary[..]));
 			assert!(ui.query_all(".ed-modes > *").unwrap().is_empty());

@@ -50,7 +50,7 @@ pub(in crate::view) fn preview_bytes(ui: &mut UiDocument, view: &mut FileView, b
 	if matches!(view.mode(), Mode::Source | Mode::Text) {
 		view.set_mode(ui, None, view.kind().default_mode(true));
 	}
-	view.show_preview_bytes(ui, bytes);
+	view.show_preview_bytes(ui, bytes, TEXT_BYTES as usize);
 }
 
 pub(in crate::view) enum PreviewData {

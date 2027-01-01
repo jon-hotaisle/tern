@@ -361,10 +361,17 @@ impl FileView {
 
 	/// A preview can request a text model's source on demand. Its mesh
 	/// needs the original bytes, not a decode and re-encode of the file.
-	pub fn show_preview_bytes(&mut self, ui: &mut UiDocument, bytes: &Arc<[u8]>) {
+	/// Offer the switch only if the preview's bounded read can identify it.
+	pub fn show_preview_bytes(
+		&mut self,
+		ui: &mut UiDocument,
+		bytes: &Arc<[u8]>,
+		source_limit: usize,
+	) {
+		let head = &bytes[..bytes.len().min(source_limit)];
 		let binary = self.kind != Kind::Model
-			|| stencil_filetype::sniff_binary(bytes)
-			|| crate::binary_model(std::path::Path::new(&self.shown_path()), bytes).break_value()
+			|| stencil_filetype::sniff_binary(head)
+			|| crate::binary_model(std::path::Path::new(&self.shown_path()), head).break_value()
 				!= Some(false);
 		self.present_bytes(ui, bytes, binary);
 	}
