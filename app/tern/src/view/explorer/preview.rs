@@ -295,6 +295,7 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 		app,
 		pane_id,
 		target,
+		None,
 		move |app, kind, _| {
 			if !app
 				.stage

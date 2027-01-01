@@ -46,13 +46,23 @@ pub(crate) const fn accepts_text(kind: stencil_code::Kind) -> bool {
 pub(crate) fn binary_model(path: &std::path::Path, bytes: &[u8]) -> bool {
 	let head = &bytes[..bytes.len().min(stencil_editor::SNIFF_LEN)];
 	let ply = head.starts_with(b"ply\n") || head.starts_with(b"ply\r\n");
+	let pcd = path
+		.extension()
+		.is_some_and(|ext| ext.as_encoded_bytes().eq_ignore_ascii_case(b"pcd"))
+		|| head.starts_with(b"# .PCD")
+		|| head.starts_with(b"#.PCD")
+		|| head.starts_with(b"VERSION ")
+		|| head.starts_with(b"FIELDS ");
+	if !ply && !pcd {
+		return head.starts_with(b"\x1f\x8b") || head.starts_with(b"PK\x03\x04");
+	}
 	for line in head.split(|&b| b == b'\n') {
 		let mut words = line
 			.split(u8::is_ascii_whitespace)
 			.filter(|s| !s.is_empty());
 		match words.next() {
 			Some(b"format") if ply => return words.next() != Some(b"ascii"),
-			Some(key) if key.eq_ignore_ascii_case(b"DATA") => {
+			Some(key) if pcd && key.eq_ignore_ascii_case(b"DATA") => {
 				return !words
 					.next()
 					.is_some_and(|v| v.eq_ignore_ascii_case(b"ascii"));
@@ -61,14 +71,7 @@ pub(crate) fn binary_model(path: &std::path::Path, bytes: &[u8]) -> bool {
 		}
 	}
 	// A partial point-cloud header is not proof of ASCII data.
-	ply || head.starts_with(b"# .PCD")
-		|| head.starts_with(b"VERSION ")
-		|| head.starts_with(b"FIELDS ")
-		|| path
-			.extension()
-			.is_some_and(|ext| ext.as_encoded_bytes().eq_ignore_ascii_case(b"pcd"))
-		|| head.starts_with(b"\x1f\x8b")
-		|| head.starts_with(b"PK\x03\x04")
+	true
 }
 
 /// Decide on the raw prefix, before a text decoder can change a signature or

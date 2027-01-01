@@ -91,6 +91,8 @@ fn source_requires_a_text_model_header() {
 	assert_eq!(preview_kind(Kind::Model, path, &pcd[..20], source), Kind::Model);
 	let ply = b"ply\ncomment point\nformat  binary_little_endian 1.0\nend_header\n\xcd\xcc\xcc=";
 	assert_eq!(preview_kind(Kind::Model, Path::new("a.ply"), ply, source), Kind::Model);
+	let xml = b"<COLLADA><!--\nData exported by the artist\n--></COLLADA>";
+	assert_eq!(preview_kind(Kind::Model, Path::new("a.dae"), xml, source), Kind::Code);
 }
 
 /// Inspects the head before choosing a renderer or a read limit. `begin` can
@@ -100,6 +102,7 @@ pub(in crate::view) fn preview_file(
 	app: &mut Tern,
 	id: u64,
 	target: &FileRef,
+	line: Option<stencil_code::LineRange>,
 	begin: impl FnOnce(&mut Tern, Kind, u64) -> bool + 'static,
 	finish: impl FnOnce(&mut Tern, Result<Previewed, Failure>) + 'static,
 ) {
@@ -112,8 +115,14 @@ pub(in crate::view) fn preview_file(
 			Err(err) => return finish(app, Err(failure(&err))),
 		};
 		let kind = stencil_editor::sniff(&file.path, &head);
-		let kind =
-			preview_kind(kind, &file.path, &head, app.session.settings.files.file_mode(&file.path));
+		let files = &app.session.settings.files;
+		let mode = match line {
+			Some(line) => {
+				Some(crate::session::file::opening_mode(kind, &file.path, files, Some(line)))
+			},
+			None => files.file_mode(&file.path),
+		};
+		let kind = preview_kind(kind, &file.path, &head, mode);
 		if !begin(app, kind, size) {
 			return;
 		}

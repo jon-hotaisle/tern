@@ -1046,10 +1046,15 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 		return;
 	}
 	let target = file.clone();
+	let line = match app.quicklook.pop.as_ref().map(|p| &p.target) {
+		Some(Target::File(_, line, _)) => *line,
+		_ => None,
+	};
 	file::preview_file(
 		app,
 		BLOCK,
 		file,
+		line,
 		move |app, kind, size| {
 			if !app.quicklook.pop.as_ref().is_some_and(|p| p.n == n) {
 				return false;
