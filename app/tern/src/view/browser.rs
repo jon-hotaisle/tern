@@ -330,10 +330,23 @@ fn accepts_group(app: &Tern, from: u64, to: u64) -> bool {
 		&& app.session.can_combine_browsers(from, to)
 }
 
-pub(super) fn pane_gap(app: &Tern, from: u64, to: u64, ev: &Event) -> Option<(usize, NodeId)> {
+/// A browser strip owns even an incompatible browser drop. Only a drop
+/// outside the strip should fall through to rearranging the panes.
+#[derive(Clone, Copy)]
+pub(super) enum StripDrop {
+	Blocked,
+	Gap(usize, NodeId),
+}
+
+pub(super) fn pane_gap(app: &Tern, from: u64, to: u64, ev: &Event) -> Option<StripDrop> {
+	app.session.pane(from)?.tabs()?;
 	let dst = web(app, to)?.view(&app.ui)?;
-	let gap = dst.tab_gap(&app.ui, ev.target, ev.x)?;
-	accepts_group(app, from, to).then_some(gap)
+	let (at, marker) = dst.tab_gap(&app.ui, ev.target, ev.x)?;
+	Some(if accepts_group(app, from, to) {
+		StripDrop::Gap(at, marker)
+	} else {
+		StripDrop::Blocked
+	})
 }
 
 fn transfers(app: &Tern, id: u64) -> bool {
@@ -1631,6 +1644,43 @@ mod tests {
 		assert_eq!(tabs.shown_index(), 1);
 		assert_eq!(tabs.shown().url, "https://a.example/");
 		assert!(!app.ui.has_class(end, "drop-before"));
+	}
+
+	#[test]
+	fn dropping_a_private_browser_on_a_shared_strip_does_not_rearrange_the_split() {
+		use stencil_ui::{DragOps, InputEvent, Modifiers};
+
+		use super::super::panedrag::{self, Dragged};
+
+		let (mut app, from, to) = split_browsers();
+		app.session.set_page_profile(from, WebProfile::Private);
+		app.render();
+		app.ui.update(1500.0);
+		let [src, dst] = [from, to].map(|id| web(&app, id).unwrap().root());
+		let bounds = |app: &Tern| [src, dst].map(|node| app.ui.rect(node).raw());
+		let before = bounds(&app);
+		panedrag::begin(&mut app, Dragged::Pane(from));
+		let tab = part(&app.ui, dst, ".kit-web-tab").unwrap();
+		let r = app.ui.rect(tab).raw();
+		let (x, y) = (r.x + r.w / 4.0, r.center().y);
+		let data =
+			DragData { text: Some(format!("{}{from}", panedrag::PAYLOAD)), ..Default::default() };
+		app.ui.handle_input(InputEvent::DragEnter {
+			x,
+			y,
+			kinds: data.kinds(),
+			allowed: DragOps::MOVE,
+			mods: Modifiers::default(),
+		});
+		app.drain_deferred();
+		assert!(app.pane_drag.hover().is_none());
+		assert!(!app.ui.has_class(tab, "drop-before"));
+		app.ui
+			.handle_input(InputEvent::Drop { x, y, data, op: DropOp::Move });
+		app.drain_deferred();
+		app.ui.update(2000.0);
+		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 1);
+		assert_eq!(bounds(&app), before);
 	}
 
 	#[test]

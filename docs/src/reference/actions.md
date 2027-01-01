@@ -501,7 +501,7 @@ Find on a page (`find`, ⌘F; PCs Ctrl+F too) uses the browser engine's own find
 
 With two browser blocks side by side, both show tabs even for a single page. Drag a tab onto the other block's tab strip to move that page. To move **all tabs** together, drag the grip at the top center of the block onto the other strip. The empty block closes. Drop the grip below the strip to rearrange the split instead.
 
-To combine browsers in different Tern tabs, hold the grip over the destination Tern tab until it opens, then drop on the browser's tab strip. Moving a group requires the same host and browser profile. Pages keep their history and form state, and each private page keeps its own isolated store. A single tab can also move across hosts or profiles; only its address opens in the receiving block.
+To combine browsers in different Tern tabs, hold the grip over the destination Tern tab until it opens, then drop on the browser's tab strip. Moving a group requires the same host and browser profile. Pages keep their history and form state, and each private page keeps its own isolated store. A single tab can also move between profiles; only its address opens in the receiving block.
 
 ### Git: `git.*`
 

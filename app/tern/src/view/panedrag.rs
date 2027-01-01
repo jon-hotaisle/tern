@@ -687,10 +687,14 @@ fn over_pane_op(app: &mut Tern, pane: u64, root: NodeId, ev: &Event) -> Option<O
 	let gap = dragged
 		.pane()
 		.and_then(|from| super::browser::pane_gap(app, from, pane, ev));
-	mark_gap(app, gap.map(|(_, marker)| (pane, marker)));
+	let marker = match gap {
+		Some(super::browser::StripDrop::Gap(_, node)) => Some((pane, node)),
+		_ => None,
+	};
+	mark_gap(app, marker);
 	if gap.is_some() {
 		set_hover(app, None);
-		return Some(Some(DropOp::Move));
+		return Some(marker.map(|_| DropOp::Move));
 	}
 	if let Some(plane) = app.session.workplane_of(pane) {
 		let landing = workplane::drop::landing(app, plane, pane, dragged, Vec2::new(ev.x, ev.y));
@@ -737,10 +741,12 @@ fn drop_on_pane(app: &mut Tern, pane: u64, ev: &mut Event) {
 	ev.stop();
 	if let Dragged::Pane(from) = dropped
 		&& app.pane_drag.dragging == Some(dropped)
-		&& let Some((at, _)) = super::browser::pane_gap(app, from, pane, ev)
+		&& let Some(drop) = super::browser::pane_gap(app, from, pane, ev)
 	{
 		clear(app);
-		super::browser::move_tabs(app, from, None, pane, at);
+		if let super::browser::StripDrop::Gap(at, _) = drop {
+			super::browser::move_tabs(app, from, None, pane, at);
+		}
 		return;
 	}
 	if let Some(plane) = app.session.workplane_of(pane) {
