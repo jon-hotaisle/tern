@@ -724,7 +724,7 @@ impl Default for WebViewLook {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub const LINK_PREVIEW: &str = r"(() => {
 if (window !== window.top || !document.adoptedStyleSheets) return;
-let sheet, style, active, changes, bounds;
+let sheet, style, active, changes, bounds, size;
 function hide() {
 	if (!active) return;
 	active = null;
@@ -733,6 +733,7 @@ function hide() {
 	if (bounds) {
 		removeEventListener('scroll', align);
 		removeEventListener('resize', align);
+		size.disconnect();
 		bounds = null;
 	}
 	document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
@@ -821,6 +822,8 @@ function hover(event) {
 	if (bounds) {
 		addEventListener('scroll', align);
 		addEventListener('resize', align);
+		size ??= new ResizeObserver(align);
+		size.observe(bounds);
 	}
 	align();
 	style.setProperty('content', destination(href, base) ?? 'none', 'important');
