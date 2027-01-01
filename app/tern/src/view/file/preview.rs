@@ -15,7 +15,10 @@ pub(in crate::view) fn preview_text(
 ) -> Option<stencil_textbuf::encoding::Decoded> {
 	use stencil_textbuf::encoding;
 	if matches!(kind, Kind::Model | Kind::Markup) {
-		if stencil_filetype::sniff_binary(bytes) || crate::files::binary_ply(bytes) {
+		if stencil_filetype::sniff_binary(bytes)
+			|| kind == Kind::Model
+				&& (crate::files::binary_model(bytes) || std::str::from_utf8(bytes).is_err())
+		{
 			return None;
 		}
 	} else if !kind.is_text() {

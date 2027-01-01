@@ -1679,12 +1679,15 @@ mod tests {
 	#[test]
 	fn a_model_preview_preserves_binary_vertex_bytes_even_without_nuls() {
 		let bytes = b"ply\ncomment point\nformat  binary_little_endian 1.0\nelement vertex 1\nproperty float x\nend_header\n\xcd\xcc\xcc=";
-		let Ready::Bytes(shown, _) =
-			ready(bytes.to_vec(), "a.ply".into(), Kind::Model, bytes.len() as u64)
-		else {
-			panic!("binary vertex data was decoded as text");
-		};
-		assert_eq!(&*shown, bytes);
+		let pcd = b"# .PCD v0.7\nVERSION 0.7\nFIELDS x y z\nSIZE 4 4 4\nTYPE F F F\nPOINTS 1\nDATA binary\n\xcd\xcc\xcc=\xcd\xcc\xcc=\xcd\xcc\xcc=";
+		for (name, data) in [("a.ply", bytes.as_slice()), ("a.pcd", pcd.as_slice())] {
+			let Ready::Bytes(shown, _) =
+				ready(data.to_vec(), name.into(), Kind::Model, data.len() as u64)
+			else {
+				panic!("binary vertex data was decoded as text: {name}");
+			};
+			assert_eq!(&*shown, data);
+		}
 	}
 
 	#[test]
