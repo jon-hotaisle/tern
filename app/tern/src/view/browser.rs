@@ -1802,6 +1802,35 @@ mod tests {
 	}
 
 	#[test]
+	fn losing_capture_before_lift_does_not_drag_the_browser_on_the_next_move() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+		let (mut app, from, to) = split_browsers();
+		let grip = part(&app.ui, app.stage.pane_root(from).unwrap(), ".tn-grip").unwrap();
+		let (x, y) = app.ui.rect(grip).raw().center().into();
+		let pointer = Pointer::MOUSE;
+		let mods = Modifiers::default();
+		let button = PointerButton::Primary;
+		app.ui
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		app.drain_deferred();
+		app.ui
+			.handle_input(InputEvent::PointerCancel { id: pointer.id });
+		app.drain_deferred();
+		let (x, y) = app
+			.ui
+			.rect(web(&app, to).unwrap().root())
+			.raw()
+			.center()
+			.into();
+		app.ui
+			.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+		app.drain_deferred();
+		assert!(app.pane_drag.dragging().is_none());
+		assert!(!app.ui.has_class(app.ui.root(), "tn-dragging"));
+	}
+
+	#[test]
 	fn cancelling_a_live_reorder_restores_the_strip_and_releases_the_page_keys() {
 		use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 

@@ -222,9 +222,11 @@ pub fn mount(app: &mut Tern) {
 		let (x, y) = (ev.x, ev.y);
 		super::defer_tracked(doc, move |app| pointermove_at(app, x, y));
 	});
-	app.ui.on_event(body, EventKind::PointerUp, |doc, _| {
-		super::defer(doc, |app| app.pane_drag.press = None);
-	});
+	for kind in [EventKind::PointerUp, EventKind::PointerCancel] {
+		app.ui.on_capture_event(body, kind, |doc, _| {
+			super::defer(doc, |app| app.pane_drag.press = None);
+		});
+	}
 	app.ui
 		.on_event(body, EventKind::DragEnd, |doc, _| super::defer(doc, end));
 }
