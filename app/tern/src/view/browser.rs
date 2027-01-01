@@ -386,21 +386,39 @@ fn can_give_tab(app: &Tern, id: u64) -> bool {
 			.is_some_and(|target| super::guard::locked(app, target).is_none())
 }
 
-fn transfers(app: &Tern, id: u64) -> bool {
-	!app.automation.drives(id)
-		&& app.stage.laid().is_some_and(|(_, panes)| {
-			panes.iter().any(|&(p, _)| p == id)
-				&& (panes.iter().any(|&(p, _)| {
-					p != id
-						&& app.stage.registered::<Browser>(p).is_some()
-						&& !app.automation.drives(p)
-						&& (can_give_tab(app, id) || can_give_tab(app, p))
-				}) || app
-					.pane_drag
-					.dragging()
-					.and_then(|d| d.pane())
-					.is_some_and(|from| accepts_group(app, from, id)))
-		})
+fn transfers(app: &Tern, id: u64) -> stencil_kit::browser::TabTransfers {
+	use stencil_kit::browser::TabTransfers::{Both, Off, Receive};
+
+	let Some((_, panes)) = app.stage.laid() else {
+		return Off;
+	};
+	if app.automation.drives(id) || !panes.iter().any(|&(p, _)| p == id) {
+		return Off;
+	}
+	for &(peer, _) in panes {
+		if peer == id
+			|| app.stage.registered::<Browser>(peer).is_none()
+			|| app.automation.drives(peer)
+		{
+			continue;
+		}
+		if can_give_tab(app, id) {
+			return Both;
+		}
+		if can_give_tab(app, peer) {
+			return Receive;
+		}
+	}
+	if app
+		.pane_drag
+		.dragging()
+		.and_then(|d| d.pane())
+		.is_some_and(|from| accepts_group(app, from, id))
+	{
+		Receive
+	} else {
+		Off
+	}
 }
 
 /// Cancelling a drag or adopting an existing browser for automation
@@ -1934,13 +1952,29 @@ mod tests {
 	}
 
 	#[test]
+	fn a_protected_single_page_can_receive_a_tab_but_not_give_its_own() {
+		use stencil_kit::browser::TabTransfers::{Both, Receive};
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let protected = app.session.new_browser("https://a.example/", Where::Tab);
+		app.session.set_locked(app.session.space, true);
+		let other = app.session.new_browser("https://b.example/", Where::Beside);
+		app.render();
+		app.ui.update(1000.0);
+		assert_eq!(transfers(&app, protected), Receive);
+		assert_eq!(transfers(&app, other), Both);
+		move_tabs(&mut app, other, Some(0), protected, 0);
+		assert_eq!(app.session.pane(protected).unwrap().tabs().unwrap().len(), 2);
+	}
+
+	#[test]
 	fn merging_a_browser_cannot_close_a_protected_pane_or_reopen_private_pages() {
 		let (mut app, from, to) = split_browsers();
 		let space = app.session.space;
 		app.session.set_locked(space, true);
 		assert!(!accepts_group(&app, from, to));
-		assert!(!transfers(&app, from));
-		assert!(!transfers(&app, to));
+		assert_eq!(transfers(&app, from), stencil_kit::browser::TabTransfers::Off);
+		assert_eq!(transfers(&app, to), stencil_kit::browser::TabTransfers::Off);
 		move_tabs(&mut app, from, Some(0), to, 0);
 		assert!(app.session.pane(from).is_some());
 		app.session.set_locked(space, false);

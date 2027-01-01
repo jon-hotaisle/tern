@@ -111,7 +111,7 @@
 				background: radial-gradient(circle at 100% 0, transparent 8.5px, var(--bg-4) 9px);
 			}
 		}
-		.kit-web.transfers & {
+		.kit-web.can-transfer & {
 			cursor: grab;
 			&:active {
 				cursor: grabbing;

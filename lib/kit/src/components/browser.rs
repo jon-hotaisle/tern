@@ -814,13 +814,22 @@ pub struct BrowserView {
 	views:         Vec<TabView>,
 	/// A tab pressed in the strip ([`press_tab`]).
 	drag:          Option<Drag>,
-	/// Another view may exchange tabs with this one.
-	transfers:     bool,
+	/// Which transfers this view allows.
+	transfers:     TabTransfers,
 	/// The images of the icon addresses pages reported, as the host loaded
 	/// them ([`BrowserView::show_icon`]; empty: it could not).
 	icons:         HashMap<String, String>,
 	/// The icon addresses asked of the host ([`BrowserAction::FetchIcon`]).
 	fetching:      HashSet<String>,
+}
+
+/// A receiving strip can be visible even if moving its only page would
+/// close a protected pane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabTransfers {
+	Off,
+	Receive,
+	Both,
 }
 
 /// On the page element: handlers and timers follow the tab between views.
@@ -1193,7 +1202,7 @@ impl BrowserView {
 			tabs,
 			views: Vec::new(),
 			drag: None,
-			transfers: false,
+			transfers: TabTransfers::Off,
 			icons: HashMap::default(),
 			fetching: HashSet::default(),
 		};
@@ -1277,10 +1286,12 @@ impl BrowserView {
 	/// (hosts showing two side by side): a tab dragged off the strip
 	/// onto another's strip, or onto the toolbar of one showing a single
 	/// page, goes there ([`BrowserAction::Transfer`]).
-	pub fn allow_transfers(&mut self, ui: &mut Document, on: bool) {
-		if self.transfers != on {
-			self.transfers = on;
+	pub fn allow_transfers(&mut self, ui: &mut Document, transfers: TabTransfers) {
+		if self.transfers != transfers {
+			self.transfers = transfers;
+			let on = transfers != TabTransfers::Off;
 			ui.toggle_class(self.root, "transfers", on);
+			ui.toggle_class(self.root, "can-transfer", transfers == TabTransfers::Both);
 			ui.set_attr(self.strip, "hidden", !on && self.tabs.len() == 1);
 		}
 	}
@@ -1569,7 +1580,7 @@ impl BrowserView {
 		let count = stencil_i18n::tr!("browser.tab_count", count = self.tabs.len());
 		set_text(ui, self.count, &count);
 		let tabbed = self.tabs.len() > 1;
-		ui.set_attr(strip, "hidden", !tabbed && !self.transfers);
+		ui.set_attr(strip, "hidden", !tabbed && self.transfers == TabTransfers::Off);
 		ui.toggle_class(self.root, "tabbed", tabbed);
 		if old.shown_key() != shown {
 			// The address field shows the address of the tab shown now.
@@ -2382,8 +2393,11 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 				let Some(head) = view.views.iter().find(|t| t.key == key).map(|t| t.head) else {
 					return;
 				};
+				if view.tabs.len() == 1 && view.transfers != TabTransfers::Both {
+					return;
+				}
 				let grab = x - ui.rect(head).raw().x;
-				let axis = if view.transfers {
+				let axis = if view.transfers == TabTransfers::Both {
 					Axis::Both
 				} else {
 					Axis::Horizontal
@@ -2407,7 +2421,7 @@ fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usiz
 		.closest(hit, ".kit-web-tabs")
 		.or_else(|| doc.closest(hit, ".kit-web-bar"))?;
 	let to = doc.parent(part).filter(|&node| node != root)?;
-	let view = view_ref(doc, to).filter(|view| view.transfers)?;
+	let view = view_ref(doc, to).filter(|view| view.transfers != TabTransfers::Off)?;
 	if part == view.bar {
 		return (view.tabs.len() == 1).then_some((to, 1, view.bar));
 	}
@@ -2437,7 +2451,7 @@ fn drag_tab(doc: &mut Document, root: NodeId, ev: &Event) {
 			if !drag.arm.advance(Vec2::new(x, ev.y)) {
 				return None;
 			}
-			if view.transfers {
+			if view.transfers == TabTransfers::Both {
 				let mark = destination(ui, root, ev).map(|(_, _, node)| node);
 				if mark != drag.mark {
 					if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
@@ -2528,7 +2542,7 @@ fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 		let tab = view.views.iter().find(|t| t.key == drag.key)?;
 		ui.remove_class(tab.head, "drag");
 		ui.style(tab.head).clear(P::Transform);
-		if !view.transfers || !drag.arm.active() {
+		if view.transfers != TabTransfers::Both || !drag.arm.active() {
 			return None;
 		}
 		let (to, at, _) = destination(ui, root, ev?)?;
