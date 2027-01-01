@@ -35,7 +35,8 @@ fn page_slot(app: &mut Tern, id: u64) -> stencil_webview::WebSlot {
 }
 
 fn pinch_step(app: &mut Tern, id: u64, phase: ScrollPhase, scale: f32) -> bool {
-	let target = app.stage.pane_root(id).expect("pane root");
+	let root = app.stage.pane_root(id).expect("pane root");
+	let target = app.ui.query_all_in(root, ".kit-web-page").unwrap()[0];
 	let mut ev = Event::new(EventKind::Magnify, target);
 	ev.phase = phase;
 	ev.scale = scale;
@@ -87,6 +88,33 @@ fn magnify_page_is_gated_when_pinch_to_page_is_enabled() {
 			.zoom;
 		assert_eq!(after, 1.5, "host zoom stays active whenever page pass-through is unavailable");
 	}
+}
+
+#[test]
+fn a_toolbar_pinch_has_no_native_page_to_pass_the_gesture_to() {
+	let mut app = test_app(true);
+	let id = app.session.new_browser("https://example.com/", Where::Tab);
+	app.render();
+	let root = app.stage.pane_root(id).unwrap();
+	let toolbar = app.ui.query_all_in(root, ".kit-web-bar").unwrap()[0];
+	let mut ev = Event::new(EventKind::Magnify, toolbar);
+	ev.phase = ScrollPhase::Began;
+	ev.scale = 1.25;
+	zoom::magnify_page(&mut app, id, &mut ev);
+	assert_eq!(page_slot(&mut app, id).page_zoom, 1.25);
+}
+
+#[test]
+fn size_commands_in_settings_leave_the_browser_behind_it_alone() {
+	let mut app = test_app(false);
+	let id = app.session.new_browser("https://example.com/", Where::Tab);
+	app.render();
+	let font = app.session.settings.font_size;
+	Command::Preferences.run(&mut app);
+	app.render();
+	Command::FontUp.run(&mut app);
+	assert_eq!(app.session.settings.font_size, font + 1);
+	assert_eq!(page_slot(&mut app, id).page_zoom, 1.0);
 }
 
 #[test]

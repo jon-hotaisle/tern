@@ -497,7 +497,7 @@ Where focus is in a browser block, its page or its address field (Alt+← and Al
 
 ⌘T (Ctrl+T) opens a browser tab even when the block shows just one page. Close and switch shortcuts act on browser tabs only when there are two or more.
 
-⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) zoom only the active browser tab. ⌘0 (Ctrl+Shift+Backspace) returns it to 100%. The address bar briefly shows the new zoom. These shortcuts leave Tern's text size and other tabs unchanged.
+With the page focused, ⌘+ and ⌘− (Ctrl+Shift+= and Ctrl+Shift+− on PCs) zoom only the active browser tab. ⌘0 (Ctrl+Shift+Backspace) returns it to 100%. The address bar briefly shows the new page zoom. These shortcuts leave Tern's text size and other tabs unchanged. On phones, the Zoom control changes how the page lays out, independently of native pinch magnification.
 
 Find on a page (`find`, ⌘F; PCs Ctrl+F too) uses the browser engine's own find: it searches as you type, ↵ (⌘G) goes to the next match down the page, ⇧↵ (⇧⌘G) to the previous one, wrapping, and Esc closes the bar and clears the marks. The count shows what the engine reports: the current match and the total on Windows, the total on Linux, only "No matches" on macOS and iOS.
 

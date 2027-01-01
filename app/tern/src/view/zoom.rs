@@ -120,11 +120,18 @@ fn editor_active(app: &Tern) -> bool {
 	matches!(mode, Some(Mode::Text | Mode::Source | Mode::Hex))
 }
 
-/// The tab the size commands act on, unless an editor above it has the keys.
+/// A browser stays selected behind Settings and file previews. The size
+/// commands belong to the surface with the keys, not the page underneath.
 pub(super) fn page_target(app: &Tern) -> Option<(u64, f32)> {
 	let pane = app.session.focused()?;
 	let page = pane.page()?;
-	(!editor_active(app)).then_some((pane.id, page.zoom))
+	if super::prefs::has_focus(app)
+		|| super::quicklook::is_open(app)
+		|| super::draft::focused(app).is_some()
+	{
+		return None;
+	}
+	Some((pane.id, page.zoom))
 }
 
 /// Size shown by the phone's text stepper for the active view.
@@ -206,7 +213,11 @@ fn magnify(app: &mut Tern, phase: ScrollPhase, ev_scale: f32) {
 /// stays. A floating block
 /// that is not expanded resizes under the pinch instead (`pip`).
 pub fn magnify_page(app: &mut Tern, id: u64, ev: &mut Event) {
-	if super::browser::pinch_to_page_active(app) {
+	// Only the native page can handle pass-through. Over the toolbar
+	// the same gesture still adjusts the tab's layout zoom.
+	if super::browser::pinch_to_page_active(app)
+		&& app.ui.closest(ev.target, ".kit-web-pages").is_some()
+	{
 		app.zoom.page = None;
 		return;
 	}
