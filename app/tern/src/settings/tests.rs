@@ -40,6 +40,26 @@ fn concurrent_writers_keep_both_edits_in_one_section() {
 	);
 }
 
+#[cfg(native)]
+#[test]
+fn concurrent_file_view_choices_merge_and_reset_independently() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut a = Settings::default();
+	let mut b = a.clone();
+	let mut first = Preferences::from(&a);
+	let mut second = Preferences::from(&b);
+	a.files.view_modes.insert("tar.gz".into(), "hex".into());
+	b.files.view_modes.insert("yaml".into(), "outline".into());
+	ui_state::save(dir.path(), first.update(a.changes().unwrap())).unwrap();
+	ui_state::save(dir.path(), second.update(b.changes().unwrap())).unwrap();
+	let saved = Settings::load_from(dir.path());
+	assert_eq!(saved.files.view_modes["tar.gz"], "hex");
+	assert_eq!(saved.files.view_modes["yaml"], "outline");
+	a.files.view_modes.clear();
+	ui_state::save(dir.path(), first.update(a.changes().unwrap())).unwrap();
+	assert_eq!(Settings::load_from(dir.path()).files.view_modes, b.files.view_modes);
+}
+
 #[test]
 fn key_row_preserves_order_and_ignores_unknown_and_duplicate_keys() {
 	let row =

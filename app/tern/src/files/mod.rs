@@ -41,9 +41,21 @@ pub(crate) const fn accepts_text(kind: stencil_code::Kind) -> bool {
 		|| matches!(kind, Kind::Model | Kind::Document | Kind::Archive | Kind::Unsupported)
 }
 
+/// Binary PLY coordinates need not contain a NUL. The format declaration
+/// comes before the vertex data and names its encoding explicitly.
+pub(crate) fn binary_ply(head: &[u8]) -> bool {
+	let mut lines = head.split(|&b| b == b'\n');
+	matches!(lines.next(), Some(b"ply" | b"ply\r"))
+		&& lines
+			.next()
+			.is_some_and(|line| line.starts_with(b"format binary_"))
+}
+
 /// Decide on the raw prefix, before a text decoder can change a signature or
 /// corrupt a binary that contains no NUL in its first block.
 pub(crate) fn requires_bytes(path: &std::path::Path, head: &[u8]) -> bool {
 	let head = &head[..head.len().min(stencil_editor::SNIFF_LEN)];
-	stencil_filetype::sniff_binary(head) || !accepts_text(stencil_editor::sniff(path, head))
+	stencil_filetype::sniff_binary(head)
+		|| binary_ply(head)
+		|| !accepts_text(stencil_editor::sniff(path, head))
 }
