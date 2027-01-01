@@ -292,15 +292,20 @@ pub fn attach_pane(ui: &mut Document, root: NodeId, pane: u64) {
 		});
 	}
 	ui.on_event(root, EventKind::DragLeave, move |doc, _| {
-		let _ = doc.take_state::<DropAnswer>(root);
-		super::defer(doc, move |app| leave(app, pane));
+		// A carried drag can send its last over and leave together. Clear
+		// the cached answer after that over has written it.
+		super::defer(doc, move |app| {
+			if app.ui.contains(root) {
+				let _ = app.ui.take_state::<DropAnswer>(root);
+			}
+			leave(app, pane);
+		});
 	});
 	ui.on_capture_event(root, EventKind::Drop, move |doc, ev| {
 		if dropped(ev).is_none() {
 			return;
 		}
 		ev.stop();
-		let _ = doc.take_state::<DropAnswer>(root);
 		let mut ev = ev.clone();
 		super::defer(doc, move |app| drop_on_pane(app, pane, &mut ev));
 	});

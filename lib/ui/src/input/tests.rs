@@ -1261,6 +1261,23 @@ fn a_carried_drag_asks_the_release_target_even_without_a_move_there() {
 }
 
 #[test]
+fn a_carried_drag_rejected_after_inspecting_the_data_does_not_move_the_source() {
+	let (mut app, row, _, plain, _) = carried_app();
+	app.ui.on(plain, EventKind::DragOver, |_, ev| {
+		ev.set_drop_operation(Some(DropOp::Move));
+	});
+	app.ui.on(plain, EventKind::Drop, |_, ev| {
+		if ev.data.as_ref().and_then(|data| data.text.as_deref()) == Some("row") {
+			ev.reject_drop();
+		}
+	});
+	send(&mut app, touch_down(1, 5.0, 5.0), Some(row));
+	app.ui.drag_inside();
+	send(&mut app, touch_up(1, 5.0, 40.0), Some(plain));
+	assert_eq!(app.log, ["down", "enter plain", "drop plain", "leave plain", "up", "end None"]);
+}
+
+#[test]
 fn a_carried_drag_abandoned_or_rejected_ends_with_no_operation() {
 	for (end, logged) in [
 		(touch_up(1, 5.0, 40.0), &["leave plain", "up", "end None"][..]),

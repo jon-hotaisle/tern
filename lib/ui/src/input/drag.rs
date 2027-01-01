@@ -220,8 +220,9 @@ pub(super) fn carry(
 				data: out.data.clone(),
 				op,
 			});
-			ran |= super::handle(doc, ends, hit_test);
-			answer
+			let accepted = super::handle(doc, ends, hit_test);
+			ran |= accepted;
+			answer.filter(|_| accepted)
 		},
 		InputEvent::PointerCancel { id: canceled } if canceled == id => {
 			out.follows = None;
