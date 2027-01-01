@@ -362,6 +362,10 @@ pub(super) enum StripDrop {
 }
 
 pub(super) fn pane_gap(app: &Tern, from: u64, to: u64, ev: &Event) -> Option<StripDrop> {
+	// A parked card is dealt onto the layout, never a browser grip.
+	if app.session.parked(from) {
+		return None;
+	}
 	app.session.pane(from)?.tabs()?;
 	let dst = web(app, to)?.view(&app.ui)?;
 	let (at, marker) = dst.tab_gap(&app.ui, ev.target, ev.x)?;
