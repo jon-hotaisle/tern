@@ -64,7 +64,7 @@ pub struct WebViewPolicy {
 	/// [`Host::inspect_webview`](crate::Host::inspect_webview) on macOS and
 	/// iOS, developer extras on Linux.
 	pub inspectable:      bool,
-	/// Show hovered link destinations on desktop WebKit. WebView2 already
+	/// Show hovered link destinations on desktop `WebKit`. `WebView2` already
 	/// shows them in its native status bar.
 	pub link_preview:     bool,
 }
@@ -748,6 +748,25 @@ function address(link) {
 	return link.getAttribute('href') ?? (link instanceof SVGAElement ?
 		link.getAttributeNS('http://www.w3.org/1999/xlink', 'href') : null);
 }
+function destination(href, base) {
+	if (href === null) return;
+	let url;
+	try { url = new URL(href, base); } catch { return; }
+	if (['javascript:', 'data:', 'blob:'].includes(url.protocol)) return;
+	url.username = url.password = '';
+	return JSON.stringify(url.href);
+}
+function freeCorner() {
+	for (const element of [document.documentElement, document.body]) {
+		if (!element) continue;
+		for (const pseudo of ['::after', '::before']) {
+			const content = getComputedStyle(element, pseudo).content;
+			if (content === 'none' || content === 'normal') {
+				return (element === document.documentElement ? ':root' : ':root > body') + pseudo;
+			}
+		}
+	}
+}
 function hover(event) {
 	if (!event.isTrusted || event.pointerType === 'touch' || event.buttons) return;
 	const link = event.composedPath().find(node => node instanceof HTMLAnchorElement ||
@@ -755,17 +774,11 @@ function hover(event) {
 	if (active && active === link) return place(event);
 	hide();
 	if (!link || !link.isConnected) return;
-	const href = address(link);
-	if (href === null) return;
-	const base = link.baseURI;
-	let url;
-	try { url = new URL(href, base); } catch { return; }
-	if (['javascript:', 'data:', 'blob:'].includes(url.protocol)) return;
-	url.username = url.password = '';
-
-	const pseudo = ['::after', '::before'].find(p =>
-		['none', 'normal'].includes(getComputedStyle(document.documentElement, p).content));
-	if (!pseudo) return;
+	let href = address(link), base = link.baseURI;
+	const text = destination(href, base);
+	if (!text) return;
+	const selector = freeCorner();
+	if (!selector) return;
 	if (!sheet) {
 		sheet = new CSSStyleSheet();
 		sheet.replaceSync(`:root::after {
@@ -779,14 +792,21 @@ function hover(event) {
 		}`);
 		style = sheet.cssRules[0].style;
 	}
-	sheet.cssRules[0].selectorText = ':root' + pseudo;
-	style.setProperty('content', JSON.stringify(url.href), 'important');
+	sheet.cssRules[0].selectorText = selector;
+	style.setProperty('content', text, 'important');
 	place(event);
 	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 	active = link;
 	// A link can change under a stationary pointer, including via a new <base>.
 	changes = new MutationObserver(() => {
-		if (!link.isConnected || link.baseURI !== base || address(link) !== href) hide();
+		if (!link.isConnected) return hide();
+		const next = address(link);
+		if (href === next && base === link.baseURI) return;
+		href = next;
+		base = link.baseURI;
+		const updated = destination(href, base);
+		if (!updated) return hide();
+		style.setProperty('content', updated, 'important');
 	});
 	changes.observe(link, {attributes:true});
 	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href']});
