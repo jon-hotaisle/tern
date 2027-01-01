@@ -104,7 +104,7 @@ impl RetainedComponent for Zoom {
 }
 
 /// What the size shortcuts will change when invoked from the palette.
-#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum SizeTarget {
 	#[default]
 	Interface,
