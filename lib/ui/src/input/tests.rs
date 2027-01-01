@@ -1261,6 +1261,24 @@ fn a_carried_drag_asks_the_release_target_even_without_a_move_there() {
 }
 
 #[test]
+fn only_the_initiating_mouse_button_drops_a_carried_drag() {
+	let (mut app, row, zone, ..) = carried_app();
+	send(&mut app, down(1), Some(row));
+	app.ui.drag_inside();
+	send(&mut app, move_to(), Some(zone));
+	let (x, y) = (1.0, 1.0);
+	let (pointer, button, mods) = (Pointer::MOUSE, PointerButton::Auxiliary, Modifiers::default());
+	send(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods }, Some(zone));
+	send(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods }, Some(zone));
+	assert_eq!(app.ui.input().pressed(), Some(PointerButton::Primary));
+	assert!(!app.log.borrow().iter().any(|line| line == "drop zone"));
+	send(&mut app, up(), Some(zone));
+	let log = app.log.borrow();
+	assert!(log.iter().any(|line| line == "drop zone"));
+	assert_eq!(log.last().map(String::as_str), Some("end Some(Move)"));
+}
+
+#[test]
 fn a_carried_drag_rejected_after_inspecting_the_data_does_not_move_the_source() {
 	let (mut app, row, _, plain, _) = carried_app();
 	app.ui.on(plain, EventKind::DragOver, |_, ev| {
