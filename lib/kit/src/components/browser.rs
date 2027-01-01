@@ -2436,7 +2436,12 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 				} else {
 					Axis::Horizontal
 				};
-				let arm = Arm::new(Vec2::new(x, y), DRAG_PX, axis);
+				let threshold = if ev.pointer.kind == stencil_ui::PointerType::Touch {
+					ui.host_config().tuning.touch_slop.next_up()
+				} else {
+					DRAG_PX
+				};
+				let arm = Arm::new(Vec2::new(x, y), threshold, axis);
 				let Some(origin) = view.tabs.index(key) else {
 					return;
 				};
@@ -2464,6 +2469,17 @@ fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usiz
 /// Makes room at the insertion point from [`BrowserView::tab_gap`].
 pub fn mark_drop(doc: &mut Document, node: NodeId, on: bool) {
 	doc.toggle_class(node, "drop-before", on);
+	// An append over the page marks the +, which can be offscreen.
+	// Don't move the strip under a pointer choosing a particular gap.
+	if on
+		&& doc.has_class(node, "kit-web-new")
+		&& let Some(strip) = doc.parent(node)
+	{
+		let end = doc.max_scroll(strip).x;
+		if end > 0.0 {
+			doc.set_scroll(strip, end, 0.0);
+		}
+	}
 }
 
 /// The pointer moving over the view's strip with a tab pressed: past
