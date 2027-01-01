@@ -387,7 +387,10 @@ pub(super) fn move_tabs(app: &mut Tern, from: u64, key: Option<u64>, to: u64, at
 		let target = if tab.root == crate::layout::Node::Leaf(from)
 			&& tab.pips.is_empty()
 			&& tab.terminal_glimpse.is_none()
-			&& app.session.covered(from).is_none()
+			&& !app
+				.session
+				.covered(from)
+				.is_some_and(|pane| app.session.parked(pane))
 		{
 			Target::Tab(tab.id)
 		} else {
@@ -1755,6 +1758,28 @@ mod tests {
 				.move_pane(from, first, crate::layout::Place::Swap)
 		);
 		let to = app.session.new_browser("https://b.example/", Where::Tab);
+		app.render();
+		move_tabs(&mut app, from, None, to, 0);
+		assert_eq!(app.session.tab_by_id(tab).unwrap().focus, from);
+		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 1);
+	}
+
+	#[test]
+	fn a_dealt_cover_cannot_replace_a_browser_in_a_protected_tab() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let first = app.session.focus_id().unwrap();
+		let tab = app.session.tab().unwrap().id;
+		app.session.set_locked(app.session.space, true);
+		let from = app
+			.session
+			.new_browser("https://a.example/", Where::Over(first));
+		app.render();
+		let to = app.session.new_browser("https://b.example/", Where::Tab);
+		assert!(app.session.move_pane(
+			first,
+			to,
+			crate::layout::Place::Edge(crate::layout::Dir::Down)
+		));
 		app.render();
 		move_tabs(&mut app, from, None, to, 0);
 		assert_eq!(app.session.tab_by_id(tab).unwrap().focus, from);
