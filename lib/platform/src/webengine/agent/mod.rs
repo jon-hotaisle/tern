@@ -829,6 +829,27 @@ struct Launched {
 	pid:      u32,
 }
 
+/// Some macOS engines ship the build runner's font cache ahead of the
+/// user's. `/home` is an automount on macOS: hundreds of failed opens can
+/// block each new web process for seconds before it draws its first text.
+/// Keep the engine's font directories, aliases and includes intact.
+#[cfg(target_os = "macos")]
+fn font_config(executable: &Path) -> Option<(PathBuf, tempfile::TempPath)> {
+	let fonts = executable.parent()?.join("lib/fonts");
+	let mut config = std::fs::read_to_string(fonts.join("fonts.conf")).ok()?;
+	let start = config.find("<cachedir>/home/runner/")?;
+	let end = start + config[start..].find("</cachedir>")?;
+	if !config[start..end].ends_with("/var/cache/fontconfig")
+		|| !config.contains(r#"<cachedir prefix="xdg">fontconfig</cachedir>"#)
+	{
+		return None;
+	}
+	config.replace_range(start..end + "</cachedir>".len(), "");
+	let mut file = tempfile::NamedTempFile::new().ok()?;
+	file.write_all(config.as_bytes()).ok()?;
+	Some((fonts, file.into_temp_path()))
+}
+
 /// Runs `executable` as a host presenting through `channel`, with its
 /// threads and the channel's; they call `wake` when they heard something.
 ///
@@ -836,6 +857,18 @@ struct Launched {
 /// The process or a thread does not start.
 fn launch(executable: &Path, wake: &Wake, channel: &Channel) -> Result<Launched, String> {
 	let mut command = Command::new(executable);
+	#[cfg(target_os = "macos")]
+	let fonts = if std::env::var_os("FONTCONFIG_FILE").is_none()
+		&& std::env::var_os("FONTCONFIG_PATH").is_none()
+		&& let Some((dir, file)) = font_config(executable)
+	{
+		command
+			.env("FONTCONFIG_PATH", dir)
+			.env("FONTCONFIG_FILE", &*file);
+		Some(file)
+	} else {
+		None
+	};
 	if let Some(data) = data_dir() {
 		command.arg("--data-dir").arg(data);
 	}
@@ -865,7 +898,12 @@ fn launch(executable: &Path, wake: &Wake, channel: &Channel) -> Result<Launched,
 		}),
 		Builder::new("web-host-read", Qos::User).spawn({
 			let (heard, wake) = (heard.clone(), wake.clone());
-			move || read(child, output, &heard, &wake, &last)
+			move || {
+				// New web processes read this file for as long as the host lives.
+				#[cfg(target_os = "macos")]
+				let _fonts = fonts;
+				read(child, output, &heard, &wake, &last);
+			}
 		}),
 	];
 	// A thread that did not start leaves the host's input closed, so it
@@ -981,6 +1019,29 @@ fn log(errors: ChildStderr, last: &LastWords) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn the_host_keeps_the_engines_font_rules_without_probing_the_build_machines_cache() {
+		let engine = tempfile::tempdir().unwrap();
+		let executable = engine.path().join("ABHost");
+		let fonts = engine.path().join("lib/fonts");
+		std::fs::create_dir_all(&fonts).unwrap();
+		let source = fonts.join("fonts.conf");
+		let before = r#"<fontconfig><include ignore_missing="yes">conf.d</include>"#;
+		let after = r#"<cachedir prefix="xdg">fontconfig</cachedir></fontconfig>"#;
+		let cache = "<cachedir>/home/runner/_work/build/var/cache/fontconfig</cachedir>";
+		let original = format!("{before}{cache}{after}");
+		std::fs::write(&source, &original).unwrap();
+		let (includes, file) = font_config(&executable).unwrap();
+		assert_eq!(includes, fonts);
+		assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{before}{after}"));
+		assert_eq!(std::fs::read_to_string(&source).unwrap(), original);
+
+		std::fs::write(&source, format!("{before}<cachedir>/var/cache/fontconfig</cachedir>{after}"))
+			.unwrap();
+		assert!(font_config(&executable).is_none());
+	}
 
 	#[test]
 	fn css_keywords_name_cursors() {
