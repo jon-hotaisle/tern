@@ -44,6 +44,21 @@ pub(in crate::view) fn preview_text(
 	Some(encoding::decode(&bytes[..end]))
 }
 
+/// Hex for a held buffer includes unsaved edits, but only encodes as far
+/// as the same byte limit as a preview read from disk.
+pub(in crate::view) fn preview_hex(text: &Rope, meta: &FileMeta) -> (Arc<[u8]>, bool) {
+	let mut prefix = Vec::new();
+	for chunk in stencil_textbuf::encoding::encode(text, &meta.stored) {
+		let remaining = HEX_BYTES as usize - prefix.len();
+		if chunk.len() > remaining {
+			prefix.extend_from_slice(&chunk[..remaining]);
+			return (prefix.into(), true);
+		}
+		prefix.extend_from_slice(&chunk);
+	}
+	(prefix.into(), false)
+}
+
 /// A held text document can show source, even for a model. A byte-only
 /// preview of the same type needs the binary viewer instead.
 pub(in crate::view) fn preview_bytes(ui: &mut UiDocument, view: &mut FileView, bytes: &Arc<[u8]>) {

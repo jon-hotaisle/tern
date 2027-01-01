@@ -542,17 +542,28 @@ fn set_kind(app: &mut Tern, pane_id: u64, kind: Kind) {
 fn show_text(app: &mut Tern, pane_id: u64, text: Rope, meta: FileMeta, size: u64, cut: bool) {
 	let kind = meta.kind;
 	set_kind(app, pane_id, kind);
-	let rendered = app
+	let Some(handle) = app
 		.stage
 		.registered::<crate::view::explorer::ExplorerView>(pane_id)
-		.is_some_and(|v| {
-			kind == Kind::Markdown
-				&& v
-					.preview
-					.view
-					.and_then(|h| h.view(&app.ui))
-					.is_some_and(|fv| fv.mode() == Mode::Rendered)
+		.and_then(|v| v.preview.view)
+	else {
+		return;
+	};
+	let mode = handle.view(&app.ui).map(|v| v.mode());
+	if mode == Some(Mode::Hex) {
+		let (bytes, clipped) = file::preview_hex(&text, &meta);
+		let note = (clipped || cut).then(|| {
+			tr!(
+				"files_carly.explorer.showing_first",
+				amount = human_size(bytes.len() as u64).as_str(),
+				size = human_size(size).as_str()
+			)
 		});
+		set_status(app, pane_id, Load::Ready, note);
+		handle.with_view(&mut app.ui, |ui, fv| file::preview_bytes(ui, fv, &bytes));
+		return;
+	}
+	let rendered = kind == Kind::Markdown && mode == Some(Mode::Rendered);
 	if !rendered {
 		present_text(app, pane_id, text, meta, size, cut, None);
 		return;

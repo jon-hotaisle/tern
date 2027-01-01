@@ -220,12 +220,12 @@ use close::*;
 pub use close::{close_now, close_pane, guard_close, quit, show_table};
 #[cfg(native)]
 pub(super) use code_host::{peek, selection_changed, stage};
-pub(super) use content::open_text;
 #[cfg(native)]
 pub(super) use content::read_content;
 pub use content::{bar_name, clock_due, disk_caught_up, focused, load, settled, text};
 #[cfg(desktop)]
 pub(crate) use content::{document_edit, document_pane, document_saved, document_snapshot};
+pub(super) use content::{has_text, open_text};
 pub use context_menu::menu;
 use context_menu::*;
 pub(super) use context_menu::{groups, open_with_menu, send_item};
@@ -277,7 +277,9 @@ pub(super) use paths::{HubPath, linked_file, look_up};
 pub use paths::{file_url, link_path, page_url, pane_dir};
 pub(crate) use paths::{normalize, resolve, resolve_at};
 pub use phone::{Return, keep_as_tab, open_page, phone_crumbs, phone_pop};
-pub(super) use preview::{PreviewData, TEXT_BYTES, preview_bytes, preview_file, preview_text};
+pub(super) use preview::{
+	PreviewData, TEXT_BYTES, preview_bytes, preview_file, preview_hex, preview_text,
+};
 pub use quick::quick_look;
 use saves::*;
 pub use saves::{auto_save_pending, save, saving, window_blurred};

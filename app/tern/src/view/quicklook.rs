@@ -1214,12 +1214,27 @@ fn show_text(app: &mut Tern, text: Rope, meta: FileMeta, size: u64, cut: bool) {
 		return;
 	};
 	pop.reading = None;
-	let rendered = kind == Kind::Markdown
-		&& pop
-			.preview
-			.as_ref()
-			.and_then(|preview| preview.handle.view(&app.ui))
-			.is_some_and(|v| v.mode() == Mode::Rendered);
+	let mode = pop
+		.preview
+		.as_ref()
+		.and_then(|preview| preview.handle.view(&app.ui))
+		.map(|v| v.mode());
+	if mode == Some(Mode::Hex) {
+		let (bytes, clipped) = file::preview_hex(&text, &meta);
+		let note = (clipped || cut).then(|| {
+			tr!(
+				"stage.quicklook.the_first_of",
+				human_hex_bytes = human(bytes.len() as u64),
+				human_size = human(size)
+			)
+		});
+		status(app, Load::Ready, note);
+		if let Some(handle) = editor(app) {
+			handle.with_view(&mut app.ui, |ui, view| file::preview_bytes(ui, view, &bytes));
+		}
+		return;
+	}
+	let rendered = kind == Kind::Markdown && mode == Some(Mode::Rendered);
 	if !rendered {
 		present_text(app, text, meta, size, cut, None);
 		return;

@@ -956,11 +956,14 @@ fn applies_at(
 				)
 			) || (draft.is_none()
 				&& (target.is_some_and(|id| super::file::toggles_page(app, id))
-					|| target
-						.and_then(|id| app.session.pane(id)?.file())
-						.is_some_and(|b| {
-							b.mode == Mode::Hex && b.kind.is_text() && Command::ToggleSource.available(app)
-						})))
+					|| target.is_some_and(|id| {
+						app.session
+							.pane(id)
+							.and_then(|p| p.file())
+							.is_some_and(|b| b.mode == Mode::Hex && b.kind.is_text())
+							&& super::file::has_text(app, id)
+							&& Command::ToggleSource.available(app)
+					})))
 		},
 		// Code views keep ⌃⇧↑↓ for their carets, notebooks for moving cells
 		// (the palette parks them); rendered Markdown has no carets to add,
