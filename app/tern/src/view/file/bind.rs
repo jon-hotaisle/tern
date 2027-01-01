@@ -552,12 +552,11 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 		}
 		let opening =
 			|k| crate::session::file::opening_mode(k, &block.file.path, &session.settings.files, None);
-		let default = (kind != Kind::Hex
-			&& choice.is_none()
-			&& !block.saved_view
-			&& block.goto.is_none()
-			&& block.mode == opening(block.kind))
-		.then(|| opening(kind));
+		// The provisional mode came from the filename, not necessarily the
+		// settings we have now. Only preserve deliberate or restored views.
+		let default =
+			(kind != Kind::Hex && choice.is_none() && !block.saved_view && block.goto.is_none())
+				.then(|| opening(kind));
 		session.set_file_kind(shown.id, kind);
 		if let Some(mode) = default {
 			session.set_file_mode(shown.id, mode);
@@ -566,9 +565,10 @@ pub(super) fn follow_kinds(app: &mut Tern) {
 }
 
 pub(super) struct Choice {
-	epoch:   u64,
-	as_text: bool,
-	pending: Option<crate::session::file::ModeChoice>,
+	epoch:            u64,
+	as_text:          bool,
+	pending:          Option<crate::session::file::ModeChoice>,
+	pub(super) table: Option<crate::session::file::ModeChoice>,
 }
 
 /// Mark a user selection (including Text Anyway) before content settlement.
@@ -576,7 +576,7 @@ pub(super) fn choose_mode(app: &mut Tern, id: u64, as_text: bool) {
 	if let Some(b) = app.session.pane(id).and_then(Pane::file) {
 		app.files
 			.choices
-			.insert(id, Choice { epoch: b.epoch, as_text, pending: None });
+			.insert(id, Choice { epoch: b.epoch, as_text, pending: None, table: None });
 	}
 }
 

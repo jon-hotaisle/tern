@@ -638,6 +638,24 @@ fn discarding_json_edits_opens_the_saved_array_as_a_table() {
 }
 
 #[test]
+fn a_later_view_choice_cancels_an_outstanding_table_switch() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let text = r#"[{"id":1}]"#;
+	let file = file_in(dir.path(), "records.json", text);
+	app.session.remember_file_mode(&file.path, Mode::Source);
+	let id = open_row(&mut app, &file, Where::Tab);
+	until_text(&mut app, id, text);
+	let h = open_document(&mut app, id, &file, false);
+	replace_document(&mut app, h, r#"[{"id":2}]"#);
+	close::answer(&mut app, Ask::Table(id), &DialogResult::Message { button: 1, checked: false });
+	editor_host::mode(&mut app, id, Mode::Outline);
+	until(&mut app, "saved header", |app| app.files.fetches.is_empty());
+	assert_eq!(app.session.pane(id).unwrap().file().unwrap().mode, Mode::Outline);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Outline));
+}
+
+#[test]
 fn discarding_a_json_array_does_not_open_a_plain_object_as_a_table() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());
@@ -670,6 +688,25 @@ fn a_provisional_json_choice_does_not_override_a_database_header() {
 		app.session.pane(id).and_then(Pane::sqlite).is_some()
 	});
 	assert_eq!(app.session.settings.files.file_mode(&file.path), None);
+}
+
+#[test]
+fn an_opening_markdown_preference_is_not_an_explicit_choice_for_a_png() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let mut png = Vec::new();
+	stencil_image::encode_png(1, 1, &[stencil_color::Rgba8::new(40, 120, 220, 255)], &mut png)
+		.unwrap();
+	let path = dir.path().join("photo.md");
+	std::fs::write(&path, png).unwrap();
+	let file = FileRef::local(path.canonicalize().unwrap());
+	app.session.remember_file_mode(&file.path, Mode::Hex);
+	let id = open_row(&mut app, &file, Where::Tab);
+	app.session.remember_file_mode(&file.path, Mode::Source);
+	loaded_in(&mut app, id);
+	let block = app.session.pane(id).unwrap().file().unwrap();
+	assert_eq!(block.kind, Kind::Image);
+	assert_ne!(block.mode, Mode::Hex);
 }
 
 #[test]

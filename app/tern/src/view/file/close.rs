@@ -204,13 +204,13 @@ pub fn show_table(app: &mut Tern, id: u64) {
 	else {
 		return;
 	};
+	// Keep the visible view selected while waiting for a prompt or disk.
+	if let Some(handle) = file_handle(app, id) {
+		handle.with_view(&mut app.ui, |ui, view| view.reset_mode_control(ui));
+	}
 	if !loses_text(app, id) {
 		saved_table(app, id, false);
 		return;
-	}
-	// Text shows until the answer.
-	if let Some(handle) = file_handle(app, id) {
-		handle.with_view(&mut app.ui, |ui, view| view.reset_mode_control(ui));
 	}
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
@@ -234,17 +234,29 @@ pub fn show_table(app: &mut Tern, id: u64) {
 	ask_message(app, Question::safe(message), Ask::Table(id));
 }
 
-/// The table reads disk. Edits kept by a second block or about to be
-/// discarded may be the only reason a JSON object looks like records.
-fn saved_table(app: &mut Tern, id: u64, discard: bool) {
-	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
-		return;
-	};
+/// Another mode click replaces the block's choice and cancels this switch,
+/// whether it is waiting for a save or for the saved file's header.
+fn request_table(app: &mut Tern, id: u64) -> Option<crate::session::file::ModeChoice> {
+	let block = app.session.pane(id)?.file()?;
 	let choice = crate::session::file::ModeChoice::new(
 		&app.session.settings.files,
 		&block.file.path,
 		Mode::Table,
 	);
+	super::bind::choose_mode(app, id, false);
+	app.files.choices.get_mut(&id)?.table = Some(choice);
+	Some(choice)
+}
+
+/// The table reads disk. Edits kept by a second block or about to be
+/// discarded may be the only reason a JSON object looks like records.
+fn saved_table(app: &mut Tern, id: u64, discard: bool) {
+	let Some(choice) = request_table(app, id) else {
+		return;
+	};
+	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
+		return;
+	};
 	if (discard || block.dirty)
 		&& let Some(format) = stencil_filetype::FileType::from_path(&block.file.path)
 			.and_then(stencil_db::format::for_type)
@@ -272,6 +284,7 @@ fn saved_table(app: &mut Tern, id: u64, discard: bool) {
 					.pane(id)
 					.and_then(Pane::file)
 					.is_some_and(|b| b.epoch == epoch)
+					|| app.files.choices.get(&id).and_then(|c| c.table) != Some(choice)
 					|| revision(app) != Some(before)
 					|| (!discard && loses_text(app, id))
 				{
@@ -295,6 +308,9 @@ fn saved_table(app: &mut Tern, id: u64, discard: bool) {
 
 /// Puts file block `id`'s file's table in its place now.
 pub(super) fn swap_to_table(app: &mut Tern, id: u64, choice: crate::session::file::ModeChoice) {
+	if app.files.choices.get(&id).and_then(|c| c.table) != Some(choice) {
+		return;
+	}
 	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
 		return;
 	};
@@ -453,12 +469,7 @@ pub(super) fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		},
 		// Save, then the table once it is written.
 		(Ask::Table(block), DialogResult::Message { button: 0, .. }) => {
-			if let Some(b) = app.session.pane(block).and_then(Pane::file) {
-				let choice = crate::session::file::ModeChoice::new(
-					&app.session.settings.files,
-					&b.file.path,
-					Mode::Table,
-				);
+			if let Some(choice) = request_table(app, block) {
 				save_then(app, block, Leave::Table(choice));
 			}
 		},
