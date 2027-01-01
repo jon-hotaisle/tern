@@ -1573,6 +1573,30 @@ mod tests {
 	}
 
 	#[test]
+	fn the_insertion_gap_slides_the_tabs_and_new_button_together() {
+		let (mut app, _, to) = split_browsers();
+		let root = web(&app, to).unwrap().root();
+		let [head, end] = [".kit-web-tab", ".kit-web-new"].map(|s| part(&app.ui, root, s).unwrap());
+		let positions = |app: &Tern| [head, end].map(|node| app.ui.rect_now(node).raw().x);
+		let [tab, plus] = positions(&app);
+		stencil_kit::browser::mark_drop(&mut app.ui, head, true);
+		app.ui.update(1000.0);
+		app.ui.update(1050.0);
+		let [moving, trailing] = positions(&app);
+		app.ui.update(1400.0);
+		let [moved, shifted] = positions(&app);
+		assert!(tab < moving && moving < moved);
+		assert!(plus < trailing && trailing < shifted);
+		assert!(((moved - tab) - (shifted - plus)).abs() < 0.01);
+
+		stencil_kit::browser::mark_drop(&mut app.ui, head, false);
+		stencil_kit::browser::mark_drop(&mut app.ui, end, true);
+		app.ui.update(1400.0);
+		app.ui.update(1800.0);
+		assert_eq!(positions(&app), [tab, shifted]);
+	}
+
+	#[test]
 	fn dragging_the_only_tab_keeps_its_live_page_and_removes_the_empty_split() {
 		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
 
@@ -1802,9 +1826,12 @@ mod tests {
 		assert_eq!(app.session.pane(from).unwrap().page().unwrap().profile, WebProfile::Private);
 		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 1);
 		app.session.set_page_profile(to, WebProfile::Private);
+		app.render();
+		let page = web(&app, from).unwrap().page(&app.ui).unwrap();
 		move_tabs(&mut app, from, None, to, 0);
-		assert!(app.session.pane(from).is_some());
-		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 1);
+		assert!(app.session.pane(from).is_none());
+		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 2);
+		assert_eq!(web(&app, to).unwrap().page(&app.ui), Some(page));
 	}
 
 	#[test]

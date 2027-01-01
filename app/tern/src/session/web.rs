@@ -434,6 +434,7 @@ impl Session {
 	}
 
 	/// A whole browser moves without reopening any page in another store.
+	/// Each private view brings its own store when reparented.
 	pub fn can_combine_browsers(&self, from: u64, to: u64) -> bool {
 		let Some(src) = self.pane(from).and_then(Pane::tabs) else {
 			return false;
@@ -441,10 +442,7 @@ impl Session {
 		let Some(dst) = self.pane(to).and_then(Pane::page) else {
 			return false;
 		};
-		// Private pages use separate ephemeral stores even with equal profiles.
-		host_of(from) == host_of(to)
-			&& dst.profile != WebProfile::Private
-			&& src.iter().all(|(_, page)| page.profile == dst.profile)
+		host_of(from) == host_of(to) && src.iter().all(|(_, page)| page.profile == dst.profile)
 	}
 
 	/// Moves one tab or a whole browser into the gap at `at`. The window

@@ -29,8 +29,9 @@
 		background: var(--bg-2);
 		user-select: none;
 		/* Make room at the insertion gap on a drop from another strip. */
-		> .drop-before {
-			margin-left: 10px;
+		> .drop-before,
+		> .drop-before ~ * {
+			transform: translateX(10px);
 		}
 		&[hidden] {
 			display: none;
@@ -209,6 +210,7 @@
 		border-radius: 50%;
 		color: var(--t2);
 		transition:
+			transform 0.2s var(--ease),
 			background 0.15s var(--ease),
 			color 0.15s var(--ease);
 		.ico {
