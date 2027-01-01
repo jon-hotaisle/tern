@@ -2407,6 +2407,7 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 				};
 				let arm = Arm::new(Vec2::new(x, y), DRAG_PX, axis);
 				view.drag = Some(Drag { key, arm, grab, mark: None });
+				ui.toggle_class(view.strip, "transferring", view.transfers == TabTransfers::Both);
 				ui.set_pointer_capture(view.strip);
 			});
 		},
@@ -2539,6 +2540,7 @@ fn drag_tab(doc: &mut Document, root: NodeId, ev: &Event) {
 fn drop_tab(doc: &mut Document, root: NodeId, ev: Option<&Event>) {
 	let transfer = with_view(doc, root, |ui, view| {
 		let drag = view.drag.take()?;
+		ui.remove_class(view.strip, "transferring");
 		if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
 			mark_drop(ui, old, false);
 		}

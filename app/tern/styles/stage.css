@@ -1741,7 +1741,8 @@
 		}
 		/* During a pane drag the content under a destination grip owns
 		   the drop, including a browser's insertion strip. */
-		html.tn-dragging .tn-pane:not(.lifted) & {
+		html.tn-dragging .tn-pane:not(.lifted) &,
+		.tn-stage:has(.kit-web-tabs.transferring) .tn-pane & {
 			pointer-events: none;
 		}
 		/* the pointer near the pane's top edge (.near-top, panedrag.rs) shows it */

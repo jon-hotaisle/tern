@@ -1688,6 +1688,35 @@ mod tests {
 	}
 
 	#[test]
+	fn an_individual_tab_can_land_under_the_tablet_grip() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton};
+
+		let (mut app, from, to) = split_browsers();
+		let html = app.ui.root();
+		app.ui.add_class(html, "tn-touch");
+		app.ui.update(1100.0);
+		let src = web(&app, from).unwrap().root();
+		let dst = web(&app, to).unwrap().root();
+		let head = part(&app.ui, src, ".kit-web-tab").unwrap();
+		let strip = part(&app.ui, dst, ".kit-web-tabs").unwrap();
+		let r = app.ui.rect(head).raw();
+		let (x, y) = (r.x + r.w / 4.0, r.center().y);
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		app.ui
+			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		app.drain_deferred();
+		app.ui.update(1200.0);
+		let (x, y) = app.ui.rect(strip).raw().center().into();
+		app.ui
+			.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+		app.ui
+			.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.drain_deferred();
+		assert!(app.session.pane(from).is_none());
+		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 2);
+	}
+
+	#[test]
 	fn dropping_a_private_browser_on_a_shared_strip_does_not_rearrange_the_split() {
 		use stencil_ui::{DragOps, InputEvent, Modifiers};
 
