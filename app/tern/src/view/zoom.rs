@@ -104,7 +104,7 @@ impl RetainedComponent for Zoom {
 }
 
 /// What the size shortcuts will change when invoked from the palette.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub(super) enum SizeTarget {
 	#[default]
 	Interface,
@@ -112,6 +112,7 @@ pub(super) enum SizeTarget {
 	Page {
 		pane: u64,
 		tab:  u64,
+		page: Option<stencil_ui::NodeId>,
 	},
 }
 
@@ -130,16 +131,14 @@ pub(super) fn size_target(app: &Tern) -> SizeTarget {
 		&& !super::phone_hosts::is_open(app)
 		&& !super::inspector_dock::has_focus(app)
 		&& !super::tabbar::chrome_has_keys(app)
-		&& !app
-			.session
-			.focus_id()
-			.and_then(|id| super::browser::web(app, id))
-			.and_then(|web| web.view(&app.ui))
-			.is_some_and(|view| view.overview())
 		&& let Some(pane) = app.session.focused()
 		&& let Some(tabs) = pane.tabs()
 	{
-		SizeTarget::Page { pane: pane.id, tab: tabs.shown_key() }
+		let view = super::browser::web(app, pane.id).and_then(|web| web.view(&app.ui));
+		if view.is_some_and(|view| view.overview()) {
+			return SizeTarget::Interface;
+		}
+		SizeTarget::Page { pane: pane.id, tab: tabs.shown_key(), page: view.map(|view| view.page()) }
 	} else {
 		SizeTarget::Interface
 	}
@@ -169,12 +168,20 @@ pub(super) fn page_target(app: &Tern) -> Option<(u64, f32)> {
 
 /// A palette command belongs to the page it described when opened.
 fn page_zoom(app: &Tern, target: SizeTarget) -> Option<(u64, f32)> {
-	let SizeTarget::Page { pane, tab } = target else {
+	let SizeTarget::Page { pane, tab, page } = target else {
 		return None;
 	};
 	let active = app.session.focused()?;
 	let tabs = active.tabs()?;
-	(active.id == pane && tabs.shown_key() == tab).then_some((pane, tabs.shown().zoom))
+	// A newly attached window can reuse a saved key after closing the
+	// original tab. A mounted view must still be the one we showed.
+	if active.id != pane
+		|| tabs.shown_key() != tab
+		|| page.is_some() && super::browser::web(app, pane)?.page(&app.ui) != page
+	{
+		return None;
+	}
+	Some((pane, tabs.shown().zoom))
 }
 
 /// Size shown by the phone's text stepper for the active view.

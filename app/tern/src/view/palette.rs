@@ -761,6 +761,9 @@ fn entry_key(app: &Tern, action: Action, group: &str, label: &str) -> u64 {
 			stamp(&("git", group, label, p.git.borrow().hits.get(n).map(|h| &h.item.action)))
 		},
 		Action::SavedHost(n) => stamp(&("saved host", &app.hosts.saved[n].spec)),
+		Action::Run(Command::FontUp | Command::FontDown | Command::FontReset) => {
+			stamp(&(action, super::zoom::size_target(app)))
+		},
 		Action::PluginCommand(_) | Action::PluginBlock(_) | Action::Scoped(_) => {
 			stamp(&(std::mem::discriminant(&action), group, label))
 		},
