@@ -1748,9 +1748,20 @@ mod tests {
 		assert_eq!(app.session.pane(id).unwrap().tabs().unwrap().shown_index(), 0);
 
 		let plus = part(&app.ui, root, ".kit-web-new").unwrap();
-		stencil_kit::browser::mark_drop(&mut app.ui, plus, true);
+		stencil_kit::browser::mark_drop(&mut app.ui, None, Some(plus));
 		assert!(app.ui.rect(plus).raw().right() <= app.ui.rect(strip).raw().right());
-		stencil_kit::browser::mark_drop(&mut app.ui, plus, false);
+		let last = app
+			.ui
+			.children(strip)
+			.iter()
+			.copied()
+			.filter(|&n| n != plus)
+			.next_back()
+			.unwrap();
+		let end = app.ui.node(strip).scroll.x;
+		stencil_kit::browser::mark_drop(&mut app.ui, Some(plus), Some(last));
+		assert_eq!(app.ui.node(strip).scroll.x, end);
+		stencil_kit::browser::mark_drop(&mut app.ui, Some(last), None);
 		assert_eq!(app.ui.node(strip).scroll.x, 0.0);
 	}
 
@@ -1761,7 +1772,7 @@ mod tests {
 		let [head, end] = [".kit-web-tab", ".kit-web-new"].map(|s| part(&app.ui, root, s).unwrap());
 		let positions = |app: &Tern| [head, end].map(|node| app.ui.rect_now(node).raw().x);
 		let [tab, plus] = positions(&app);
-		stencil_kit::browser::mark_drop(&mut app.ui, head, true);
+		stencil_kit::browser::mark_drop(&mut app.ui, None, Some(head));
 		app.ui.update(1000.0);
 		app.ui.update(1050.0);
 		let [moving, trailing] = positions(&app);
@@ -1771,8 +1782,7 @@ mod tests {
 		assert!(plus < trailing && trailing < shifted);
 		assert!(((moved - tab) - (shifted - plus)).abs() < 0.01);
 
-		stencil_kit::browser::mark_drop(&mut app.ui, head, false);
-		stencil_kit::browser::mark_drop(&mut app.ui, end, true);
+		stencil_kit::browser::mark_drop(&mut app.ui, Some(head), Some(end));
 		app.ui.update(1400.0);
 		app.ui.update(1800.0);
 		assert_eq!(positions(&app), [tab, shifted]);

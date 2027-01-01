@@ -706,14 +706,11 @@ fn mark_gap(app: &mut Tern, next: Option<(u64, NodeId)>) {
 	if app.pane_drag.tab_gap == next {
 		return;
 	}
-	if let Some((_, old)) = app.pane_drag.tab_gap
-		&& app.ui.contains(old)
-	{
-		stencil_kit::browser::mark_drop(&mut app.ui, old, false);
-	}
-	if let Some((_, node)) = next {
-		stencil_kit::browser::mark_drop(&mut app.ui, node, true);
-	}
+	stencil_kit::browser::mark_drop(
+		&mut app.ui,
+		app.pane_drag.tab_gap.map(|(_, node)| node),
+		next.map(|(_, node)| node),
+	);
 	app.pane_drag.tab_gap = next;
 }
 

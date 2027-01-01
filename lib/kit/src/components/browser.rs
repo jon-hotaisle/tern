@@ -1299,9 +1299,7 @@ impl BrowserView {
 	pub fn clear_tab_drag(&mut self, ui: &mut Document) {
 		let Some(drag) = self.drag.take() else { return };
 		ui.remove_class(self.strip, "transferring");
-		if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
-			mark_drop(ui, old, false);
-		}
+		mark_drop(ui, drag.mark, None);
 		if let Some(tab) = self.view_of(drag.key) {
 			ui.remove_class(tab.head, "drag");
 			ui.style(tab.head).clear(P::Transform);
@@ -2498,26 +2496,41 @@ fn destination(doc: &Document, root: NodeId, ev: &Event) -> Option<(NodeId, usiz
 }
 
 /// Where the strip was before temporarily showing the append marker.
-struct AppendScroll(f32);
+struct AppendScroll {
+	strip: NodeId,
+	start: f32,
+}
 
-/// Makes room at the insertion point from [`BrowserView::tab_gap`].
-pub fn mark_drop(doc: &mut Document, node: NodeId, on: bool) {
-	doc.toggle_class(node, "drop-before", on);
-	// An append over the page marks the +, which can be offscreen.
-	// Don't move the strip under a pointer choosing a particular gap.
-	if doc.has_class(node, "kit-web-new")
-		&& let Some(strip) = doc.parent(node)
+/// Move the gap from [`BrowserView::tab_gap`]. Keep the append position
+/// while the pointer chooses a more precise gap in that same strip.
+pub fn mark_drop(doc: &mut Document, old: Option<NodeId>, next: Option<NodeId>) {
+	if old == next {
+		return;
+	}
+	if let Some(node) = old.filter(|&id| doc.contains(id)) {
+		doc.remove_class(node, "drop-before");
+	}
+	let body = doc.body();
+	let strip = next.and_then(|id| doc.parent(id));
+	if doc
+		.state::<AppendScroll>(body)
+		.is_some_and(|s| Some(s.strip) != strip)
+		&& let Some(AppendScroll { strip, start }) = doc.take_state(body)
+		&& doc.contains(strip)
+		&& doc.node(strip).scroll.x == doc.max_scroll(strip).x
 	{
+		doc.set_scroll(strip, start, 0.0);
+	}
+	let (Some(node), Some(strip)) = (next, strip) else {
+		return;
+	};
+	doc.add_class(node, "drop-before");
+	if doc.has_class(node, "kit-web-new") {
 		let end = doc.max_scroll(strip).x;
-		let current = doc.node(strip).scroll.x;
-		if on && current < end {
-			doc.set_state(node, AppendScroll(current));
+		let start = doc.node(strip).scroll.x;
+		if start < end {
+			doc.set_state(body, AppendScroll { strip, start });
 			doc.set_scroll(strip, end, 0.0);
-		} else if !on
-			&& let Some(AppendScroll(start)) = doc.take_state(node)
-			&& current == end
-		{
-			doc.set_scroll(strip, start, 0.0);
 		}
 	}
 }
@@ -2535,15 +2548,8 @@ fn drag_tab(doc: &mut Document, root: NodeId, ev: &Event) {
 			}
 			if view.transfers == TabTransfers::Both {
 				let mark = destination(ui, root, ev).map(|(_, _, node)| node);
-				if mark != drag.mark {
-					if let Some(old) = drag.mark.filter(|&old| ui.contains(old)) {
-						mark_drop(ui, old, false);
-					}
-					if let Some(node) = mark {
-						mark_drop(ui, node, true);
-					}
-					drag.mark = mark;
-				}
+				mark_drop(ui, drag.mark, mark);
+				drag.mark = mark;
 				if ui.closest(ui.hit_test(ev.x, ev.y)?, ".kit-web-tabs") != Some(view.strip) {
 					return None;
 				}
