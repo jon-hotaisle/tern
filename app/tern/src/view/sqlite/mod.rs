@@ -3902,6 +3902,7 @@ pub fn show_text(app: &mut Tern, id: u64) {
 /// Puts SQLite block `id`'s file's text in its place now.
 fn swap_to_text(app: &mut Tern, id: u64) {
 	if let Some(text) = app.session.swap_to_text(id) {
+		super::file::replace_page(app, id, text);
 		tracing::debug!(id, text, "table shown as text");
 	}
 	app.render();

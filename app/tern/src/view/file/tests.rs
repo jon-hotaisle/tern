@@ -4648,6 +4648,36 @@ fn a_link_to_a_remote_page_opens_in_a_browser_block_on_its_host() {
 	until(&mut app, "page under the home", |app| app.session.browser_showing(&url) == Some(page));
 }
 
+#[test]
+fn switching_between_a_table_and_its_source_waits_for_back_to_restore_files() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, under) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "rows.jsonl", "{\"n\":1}\n");
+	let page = open_from(&mut app, Open::new(file, Where::Over(under)), plugins::Origin::Link)
+		.block()
+		.unwrap();
+	until_text(&mut app, page, "{\"n\":1}\n");
+	let restores = Arc::new(AtomicUsize::new(0));
+	let calls = restores.clone();
+	phone::set_return(&mut app, page, Return {
+		label:   "Files".into(),
+		restore: Some(Box::new(move |_| {
+			calls.fetch_add(1, Ordering::Relaxed);
+		})),
+	});
+	show_table(&mut app, page);
+	let table = app.session.focus_id().unwrap();
+	assert!(app.session.pane(table).unwrap().sqlite().is_some());
+	assert_eq!(restores.load(Ordering::Relaxed), 0);
+	crate::view::sqlite::show_text(&mut app, table);
+	let source = app.session.focus_id().unwrap();
+	until_text(&mut app, source, "{\"n\":1}\n");
+	assert_eq!(restores.load(Ordering::Relaxed), 0);
+	phone_pop(&mut app, source, 1);
+	assert_eq!(app.session.focus_id(), Some(under));
+	assert_eq!(restores.load(Ordering::Relaxed), 1);
+}
+
 /// An HTML file opened over a pane, as the phone opens files, goes back to
 /// that pane from its browser block.
 #[test]

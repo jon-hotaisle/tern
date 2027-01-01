@@ -243,6 +243,7 @@ fn remember_table(app: &mut Tern, id: u64) {
 /// Puts file block `id`'s file's table in its place now.
 pub(super) fn swap_to_table(app: &mut Tern, id: u64) {
 	if let Some(table) = app.session.swap_to_table(id) {
+		replace_page(app, id, table);
 		tracing::debug!(id, table, "file shown as a table");
 	}
 	app.render();
