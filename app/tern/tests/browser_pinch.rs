@@ -91,6 +91,18 @@ fn magnify_page_is_gated_when_pinch_to_page_is_enabled() {
 }
 
 #[test]
+fn a_pinch_cannot_continue_in_another_tab() {
+	let mut app = test_app(false);
+	let id = app.session.new_browser("https://example.com/", Where::Tab);
+	app.render();
+	assert!(pinch_step(&mut app, id, ScrollPhase::Began, 1.5));
+	assert!(app.session.open_web_tab(id, "https://other.example/", 0));
+	app.render();
+	pinch_step(&mut app, id, ScrollPhase::Changed, 1.25);
+	assert_eq!(app.session.pane(id).unwrap().page().unwrap().zoom, 1.0);
+}
+
+#[test]
 fn a_toolbar_pinch_has_no_native_page_to_pass_the_gesture_to() {
 	let mut app = test_app(true);
 	let id = app.session.new_browser("https://example.com/", Where::Tab);

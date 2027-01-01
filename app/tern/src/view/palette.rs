@@ -971,6 +971,12 @@ fn prepare_source(app: &mut Tern, query: &str) {
 			} else {
 				PaletteAfter::CloseKeepFocus
 			}
+		} else if matches!(
+			action,
+			Action::Run(Command::FontUp | Command::FontDown | Command::FontReset)
+		) {
+			// The deferred command must see the same size target as its row.
+			PaletteAfter::CloseRestore
 		} else {
 			PaletteAfter::CloseKeepFocus
 		};

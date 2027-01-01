@@ -655,6 +655,10 @@ fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
 		if ev.is_prevented() || doc.closest(ev.current, ".pip:not(.pip-expanded)").is_some() {
 			return;
 		}
+		if view.view(doc).is_some_and(|v| v.overview()) {
+			ev.prevent();
+			return;
+		}
 		// The page checks for a prior claim. Snapshot before claiming the
 		// original event against the window's font zoom.
 		let mut ev_copy = ev.clone();

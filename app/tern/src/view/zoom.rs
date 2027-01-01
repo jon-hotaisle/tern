@@ -63,9 +63,8 @@ const _: () = assert!(tern_surface::view::DESIGN_FONT == DEFAULT_FONT as f32);
 pub struct Zoom {
 	/// `(font px at the start, cumulative scale)` while fingers pinch.
 	pinch: Option<(u16, f32)>,
-	/// `(browser block, its page zoom at the start, cumulative scale)`
-	/// while fingers pinch its page.
-	page:  Option<(u64, f32, f32)>,
+	/// `(browser block, tab, initial page zoom, cumulative scale)`.
+	page:  Option<(u64, u64, f32, f32)>,
 }
 
 /// Interface zoom scale provided on the document root for [`Zoom`].
@@ -125,9 +124,17 @@ fn editor_active(app: &Tern) -> bool {
 pub(super) fn page_target(app: &Tern) -> Option<(u64, f32)> {
 	let pane = app.session.focused()?;
 	let page = pane.page()?;
-	if super::prefs::has_focus(app)
-		|| super::quicklook::is_open(app)
-		|| super::draft::focused(app).is_some()
+	let focus = match app.palette.handle.filter(|h| h.is_open(&app.ui)) {
+		Some(handle) => handle.opener(&app.ui),
+		None => app.ui.focused(),
+	};
+	if focus.filter(|&n| app.ui.contains(n)).is_some_and(|node| {
+		app.ui.inclusive_ancestors(node).any(|n| {
+			(n == app.tree.root && super::files::is_open(app))
+				|| (n == super::prefs::root(app) && super::prefs::is_open(app))
+		})
+	}) || super::quicklook::is_open(app)
+		|| super::draft::is_open(app)
 	{
 		return None;
 	}
@@ -224,27 +231,26 @@ pub fn magnify_page(app: &mut Tern, id: u64, ev: &mut Event) {
 	if ev.is_prevented() || (app.session.is_pip(id) && !app.pip.expanded_is(id)) {
 		return;
 	}
+	if matches!(ev.phase, ScrollPhase::Ended | ScrollPhase::Canceled) {
+		if app.zoom.page.take().is_some() {
+			ev.prevent();
+		}
+		return;
+	}
+	let Some(tabs) = app.session.pane(id).and_then(Pane::tabs) else {
+		return;
+	};
+	let tab = tabs.shown_key();
 	let (from, scale) = match ev.phase {
-		ScrollPhase::Began => {
-			let Some(page) = app.session.pane(id).and_then(Pane::page) else {
-				return;
-			};
-			(page.zoom, ev.scale)
-		},
-		ScrollPhase::Changed => match app.zoom.page {
-			Some((page, from, scale)) if page == id => (from, scale * ev.scale),
+		ScrollPhase::Began => (tabs.shown().zoom, ev.scale),
+		ScrollPhase::Changed => match app.zoom.page.take() {
+			Some((block, key, from, scale)) if (block, key) == (id, tab) => (from, scale * ev.scale),
 			_ => return,
 		},
-		ScrollPhase::Ended | ScrollPhase::Canceled => {
-			if app.zoom.page.take().is_some() {
-				ev.prevent();
-			}
-			return;
-		},
-		ScrollPhase::None => return,
+		_ => return,
 	};
 	ev.prevent();
-	app.zoom.page = Some((id, from, scale));
+	app.zoom.page = Some((id, tab, from, scale));
 	if app.session.set_page_zoom(id, page_sized(from * scale)) {
 		app.render();
 	}
