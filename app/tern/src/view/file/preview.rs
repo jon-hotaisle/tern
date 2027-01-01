@@ -14,7 +14,9 @@ pub(in crate::view) fn preview_text(
 	cut: bool,
 ) -> Option<stencil_textbuf::encoding::Decoded> {
 	use stencil_textbuf::encoding;
-	if !kind.is_text() || kind == Kind::Markup && stencil_filetype::sniff_binary(bytes) {
+	if !(kind.is_text() || kind == Kind::Model)
+		|| matches!(kind, Kind::Model | Kind::Markup) && stencil_filetype::sniff_binary(bytes)
+	{
 		return None;
 	}
 	let end = if !cut {
@@ -145,10 +147,20 @@ pub(in crate::view) fn preview_file(
 				Ok(head) => head,
 				Err(err) => return finish(app, Err(failure(&err))),
 			};
-			let kind = preview_kind(kind, &file.path, &head, mode);
-			if !begin(app, kind, size) {
+			// Keep the model's switch in the toolbar when reading its source.
+			// The worker uses the real kind for text metadata and Hex for a
+			// byte-only model, leaving those bytes untouched.
+			let reader = preview_kind(kind, &file.path, &head, mode);
+			let view = if reader == Kind::Hex { Kind::Hex } else { kind };
+			let decode = if reader == Kind::Model {
+				Kind::Hex
+			} else {
+				view
+			};
+			if !begin(app, view, size) {
 				return;
 			}
+			let kind = reader;
 			let source = ReadFrom::here(file.host, false, kind);
 			if source == ReadFrom::Nowhere && kind == Kind::Audio {
 				return finish(app, Err(browser_player_failure()));
@@ -159,7 +171,12 @@ pub(in crate::view) fn preview_file(
 				stencil_code::limits::FULL
 			};
 			let done = move |app: &mut Tern, data: Result<PreviewData, wire::Error>| {
-				finish(app, data.map(|data| (kind, size, data)).map_err(|e| failure(&e)));
+				finish(
+					app,
+					data
+						.map(|data| (decode, size, data))
+						.map_err(|e| failure(&e)),
+				);
 			};
 			if kind == Kind::External {
 				done(app, Ok(PreviewData::External));

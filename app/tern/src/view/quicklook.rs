@@ -1682,6 +1682,29 @@ mod tests {
 	}
 
 	#[test]
+	fn a_text_model_preview_can_switch_back_to_the_model() {
+		let mut app = app();
+		let file = FileRef { host: LOCAL, path: "/nowhere/cloud.ply".into() };
+		app.session.remember_file_mode(&file.path, Mode::Text);
+		let row = Rect::new(20.0, 120.0, 200.0, 22.0);
+		let side = Rect::new(0.0, 0.0, 240.0, 800.0);
+		assert!(hover_row(&mut app, &file, row, side, true));
+		let bytes = b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n";
+		let Ready::Text { text, meta, size, cut } =
+			ready(bytes.to_vec(), "cloud.ply".into(), Kind::Model, bytes.len() as u64)
+		else {
+			panic!("expected model source");
+		};
+		show_text(&mut app, text, meta, size, cut);
+		let handle = editor(&app).unwrap();
+		handle.with(&mut app.ui, |ui, view, doc| {
+			assert_eq!((view.kind(), view.mode()), (Kind::Model, Mode::Text));
+			view.set_mode(ui, doc.as_deref(), Mode::Model);
+			assert_eq!(view.mode(), Mode::Model);
+		});
+	}
+
+	#[test]
 	fn a_cut_text_ends_at_its_last_whole_line() {
 		let part = ready(b"one\ntwo\nthr".to_vec(), String::from("a.rs"), Kind::Code, 64);
 		let Ready::Text { text, cut, size, .. } = part else {
