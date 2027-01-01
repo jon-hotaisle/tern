@@ -1210,6 +1210,19 @@ fn a_block_opened_on_an_open_file_shows_its_settled_kind() {
 }
 
 #[test]
+fn explicit_source_survives_disabling_structured_views() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	app.session.settings.files.structured = false;
+	let file = file_in(dir.path(), "settings.yaml", "n: 1\n");
+	app.session.remember_file_mode(&file.path, Mode::Hex);
+	let id = open_source(&mut app, Open::new(file, Where::Tab)).unwrap();
+	until_text(&mut app, id, "n: 1\n");
+	let block = app.session.pane(id).unwrap().file().unwrap();
+	assert_eq!((block.kind, block.mode), (Kind::Code, Mode::Text));
+}
+
+#[test]
 fn a_binary_mesh_skips_the_text_preference_without_forgetting_it() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());
@@ -1219,7 +1232,13 @@ fn a_binary_mesh_skips_the_text_preference_without_forgetting_it() {
 		"ply\nformat binary_little_endian 1.0\nelement vertex 1\nproperty float x\nproperty float \
 		 y\nproperty float z\nend_header\n\0\0\0\0\0\0\0\0\0\0\0\0",
 	);
-	app.session.remember_file_mode(&file.path, Mode::Text);
+	let ascii = "ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nproperty float \
+	             y\nproperty float z\nend_header\n0 0 0\n";
+	let text = file_in(dir.path(), "text.ply", ascii);
+	let first = open_row(&mut app, &text, Where::Tab);
+	until_text(&mut app, first, ascii);
+	action(&mut app, first, FileAction::ViewAsHex);
+	action(&mut app, first, FileAction::ViewAsText);
 	let id = open_row(&mut app, &file, Where::Tab);
 	loaded_in(&mut app, id);
 	let block = app.session.pane(id).unwrap().file().unwrap();

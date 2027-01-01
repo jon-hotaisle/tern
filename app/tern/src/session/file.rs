@@ -881,6 +881,15 @@ pub(crate) fn preview_mode(
 	}
 }
 
+/// The source editor is called Text for code and text-backed models.
+pub(crate) fn source_mode(kind: Kind) -> Mode {
+	if matches!(kind, Kind::Code | Kind::Model) {
+		Mode::Text
+	} else {
+		Mode::Source
+	}
+}
+
 /// The mode a link to `line` shows a `kind` file at `path` in, from `mode`.
 ///
 /// That is `mode` itself, or the source when `mode` has nothing to show for
@@ -895,12 +904,7 @@ pub(crate) fn line_mode(kind: Kind, path: &Path, mode: Mode, line: LineRange) ->
 		Mode::Form | Mode::Packages | Mode::Rules => line.is_single(),
 		_ => true,
 	};
-	// Code's own view is its text; it has no other source.
-	let text = if kind == Kind::Code {
-		Mode::Text
-	} else {
-		Mode::Source
-	};
+	let text = source_mode(kind);
 	if shown || !kind.modes(true).contains(&text) {
 		mode
 	} else {
@@ -1221,14 +1225,7 @@ impl Session {
 	/// A direct request for source overrides the saved view, including Hex.
 	pub(crate) fn set_file_source(&mut self, id: u64) {
 		if let Some(block) = self.pane(id).and_then(Pane::file) {
-			self.set_file_mode(
-				id,
-				if block.kind == Kind::Code {
-					Mode::Text
-				} else {
-					Mode::Source
-				},
-			);
+			self.set_file_mode(id, source_mode(block.kind));
 		}
 	}
 
@@ -1260,6 +1257,10 @@ impl Session {
 			Mode::Hex
 		} else if kind.modes(true).contains(&block.mode) {
 			block.mode
+		} else if matches!(block.mode, Mode::Source | Mode::Text)
+			&& kind.modes(true).contains(&source_mode(kind))
+		{
+			source_mode(kind)
 		} else {
 			opening_mode(
 				kind,

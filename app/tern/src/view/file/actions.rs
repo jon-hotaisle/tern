@@ -139,17 +139,11 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 		FileAction::Show(mode) => super::editor_host::mode(app, id, mode),
 		FileAction::ViewAsText => {
 			if let Some(kind) = app.session.pane(id).and_then(Pane::file).map(|b| b.kind)
-				&& kind.is_text()
+				&& (kind.is_text()
+					|| kind == Kind::Model
+						&& app.files.doc_of_block(id).is_some_and(|d| d.text.is_some()))
 			{
-				super::editor_host::mode(
-					app,
-					id,
-					if kind == Kind::Code {
-						Mode::Text
-					} else {
-						Mode::Source
-					},
-				);
+				super::editor_host::mode(app, id, crate::session::file::source_mode(kind));
 			} else {
 				// A forced text decoding belongs only to this file.
 				bind::choose_mode(app, id, true);
