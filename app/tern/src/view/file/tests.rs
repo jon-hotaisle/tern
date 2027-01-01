@@ -503,6 +503,8 @@ fn explicit_mode_choices_outlast_line_links_and_glimpse_reuse() {
 	let first = open_row(&mut app, &file("one.yaml"), Where::Glimpse);
 	until_text(&mut app, first, "a: 1\nb: 2\n");
 	editor_host::mode(&mut app, first, Mode::Outline);
+	editor_host::dispatch(&mut app, first, stencil_editor::EditorAction::RevealMode(Mode::Source));
+	assert_eq!(mode(&app, first), Mode::Source);
 	let mut link = Open::new(file("link.yml"), Where::Tab);
 	link.line = Some(stencil_code::LineRange::new(1, 2));
 	let linked = open(&mut app, link).unwrap();
@@ -527,6 +529,22 @@ fn opening_as_text_after_hex_restores_text_for_the_next_source_file() {
 	let next = open_row(&mut app, &next, Where::Tab);
 	until_text(&mut app, next, "fn other() {}\n");
 	assert_eq!(app.session.pane(next).unwrap().file().unwrap().mode, Mode::Text);
+}
+
+#[test]
+fn viewing_markdown_as_text_from_hex_chooses_source_for_the_next_file() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let first = file_in(dir.path(), "first.md", "# First\n");
+	let id = open_row(&mut app, &first, Where::Tab);
+	until_text(&mut app, id, "# First\n");
+	action(&mut app, id, FileAction::ViewAsHex);
+	action(&mut app, id, FileAction::ViewAsText);
+	let next = file_in(dir.path(), "second.md", "# Second\n");
+	let next = open_row(&mut app, &next, Where::Tab);
+	until_text(&mut app, next, "# Second\n");
+	let block = app.session.pane(next).unwrap().file().unwrap();
+	assert_eq!((block.kind, block.mode), (Kind::Markdown, Mode::Source));
 }
 
 /// Source and Rendered swap the text and the page in one block, which stays

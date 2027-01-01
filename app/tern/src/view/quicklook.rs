@@ -601,8 +601,9 @@ fn mount_view(app: &mut Tern, body: NodeId, kind: Kind, mode: Mode) -> Preview {
 			}
 			match event {
 				EditorAction::File(what) => action(app, what),
-				EditorAction::Mode(mode) => {
-					if let Some(pop) = &app.quicklook.pop
+				EditorAction::Mode(mode) | EditorAction::RevealMode(mode) => {
+					if matches!(event, EditorAction::Mode(_))
+						&& let Some(pop) = &app.quicklook.pop
 						&& let Target::File(file, ..) = &pop.target
 						&& !file.is_note()
 						&& pop.kind.modes(true).contains(&mode)

@@ -138,10 +138,24 @@ pub fn action(app: &mut Tern, id: u64, action: FileAction) {
 		},
 		FileAction::Show(mode) => super::editor_host::mode(app, id, mode),
 		FileAction::ViewAsText => {
-			bind::choose_mode(app, id, true);
-			app.session.set_file_kind(id, Kind::Code);
-			app.session.set_file_mode(id, Mode::Text);
-			app.session.remember_block_mode(id);
+			if let Some(kind) = app.session.pane(id).and_then(Pane::file).map(|b| b.kind)
+				&& kind.is_text()
+			{
+				super::editor_host::mode(
+					app,
+					id,
+					if kind == Kind::Code {
+						Mode::Text
+					} else {
+						Mode::Source
+					},
+				);
+			} else {
+				// A forced text decoding belongs only to this file.
+				bind::choose_mode(app, id, true);
+				app.session.set_file_kind(id, Kind::Code);
+				app.session.set_file_mode(id, Mode::Text);
+			}
 		},
 		FileAction::ToggleWrap => toggle_wrap(app, id),
 		FileAction::CopyPath => copy_text(app, &file.path.to_string_lossy()),

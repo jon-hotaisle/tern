@@ -166,7 +166,8 @@ impl EmbeddedPreview {
 					return;
 				}
 				match action {
-					EditorAction::Mode(mode) => set_mode(app, pane_id, mode),
+					EditorAction::Mode(mode) => set_mode(app, pane_id, mode, true),
+					EditorAction::RevealMode(mode) => set_mode(app, pane_id, mode, false),
 					other => file::editor_host::dispatch(app, pane_id, other),
 				}
 			});
@@ -320,7 +321,7 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 
 /// Switches preview mode (e.g. Rendered ↔ Source ↔ Hex) for Explorer block
 /// `pane_id`.
-pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode) {
+pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode, remember: bool) {
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.registered_mut::<crate::view::explorer::ExplorerView>(pane_id) else {
 		return;
@@ -330,7 +331,8 @@ pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode) {
 		&& let Some(handle) = pv.view
 	{
 		pv.mode = Some(mode);
-		if let Some(file) = &pv.target
+		if remember
+			&& let Some(file) = &pv.target
 			&& !file.is_note()
 		{
 			app.session.remember_file_mode(&file.path, mode);
