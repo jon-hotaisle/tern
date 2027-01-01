@@ -350,9 +350,9 @@ fn transfers(app: &Tern, id: u64) -> bool {
 		})
 }
 
-/// A cancelled drag need not render a new layout. Retire temporary
-/// targets on the tab it opened, even when the browser still has one page.
-pub(super) fn end_drag(app: &mut Tern) {
+/// Cancelling a drag or adopting an existing browser for automation
+/// changes the drop targets without necessarily rendering a new layout.
+pub(super) fn refresh_transfers(app: &mut Tern) {
 	for (id, &web) in app.stage.registered_entries::<Browser>() {
 		let on = transfers(app, id);
 		web.with(&mut app.ui, |ui, view| view.allow_transfers(ui, on));
@@ -2189,6 +2189,23 @@ mod tests {
 		Command::FontUp.run(&mut app);
 		assert!(app.session.settings.font_size > font);
 		assert_eq!(zoom(&mut app), factor(&app) * 1.5, "⌘+ still zooms it with the window");
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn adopting_a_browser_retires_both_single_page_drop_targets_until_release() {
+		let (mut app, from, to) = split_browsers();
+		let strips = [from, to]
+			.map(|id| part(&app.ui, web(&app, id).unwrap().root(), ".kit-web-tabs").unwrap());
+		let hidden = |app: &Tern| strips.map(|strip| app.ui.attr(strip, "hidden").is_some());
+		let lua = mlua::Lua::new();
+		assert_eq!(hidden(&app), [false; 2]);
+		let drive = serde_json::json!({ "op": "dialogs", "block": to, "policy": "default" });
+		super::super::automation::call(&mut app, &lua, 1, &drive);
+		assert_eq!(hidden(&app), [true; 2]);
+		let release = serde_json::json!({ "op": "release", "block": to });
+		super::super::automation::call(&mut app, &lua, 1, &release);
+		assert_eq!(hidden(&app), [false; 2]);
 	}
 
 	/// Sign-in popups need windows of the engine's own, but none may open

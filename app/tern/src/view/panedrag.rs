@@ -962,7 +962,7 @@ pub fn clear(app: &mut Tern) {
 		}
 		super::park::dragging(app, pane, false);
 		if app.session.pane(pane).and_then(|p| p.page()).is_some() {
-			super::browser::end_drag(app);
+			super::browser::refresh_transfers(app);
 		}
 	}
 	app.pane_drag.press = None;
