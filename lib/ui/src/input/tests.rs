@@ -5326,6 +5326,12 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 			InputEvent::Swipe { x: 1.0, y: 1.0, direction: SwipeDirection::Down };
 		send(&mut app, swipe.clone(), Some(item));
 		assert!(app.log.is_empty());
+		send(&mut app, swipe.clone(), Some(item));
+		assert_eq!(app.log, ["Fingers Down Ended 1.00"]);
+
+		app.log.clear();
+		send(&mut app, fingers(0.0, 0.0, Canceled), Some(item));
+		app.ui.update(app.ui.now + 1000.0);
 		send(&mut app, swipe, Some(item));
 		assert_eq!(app.log, ["Fingers Down Ended 1.00"]);
 	}

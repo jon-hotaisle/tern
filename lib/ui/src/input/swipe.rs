@@ -122,9 +122,9 @@ pub(super) enum Fingers {
 		/// The last step along `direction`.
 		last:      f32,
 	},
-	/// A claimed swipe ended: the discrete swipe AppKit may send for the
-	/// same fingers is swallowed.
-	Ended,
+	/// When the raw swipe ended. AppKit may immediately repeat it as a
+	/// discrete swipe, but a later discrete-only gesture is independent.
+	Ended(f64),
 }
 
 /// A `Swipe` of `kind` and `phase` at `target` with `progress`.
@@ -264,7 +264,7 @@ pub(super) fn two_fingers(doc: &mut Document, wheel: &Wheel) -> bool {
 			doc.input.fingers = Fingers::Scrolled;
 			cancel_fingers(doc, state, wheel.pos)
 		},
-		Fingers::Idle | Fingers::Scrolled | Fingers::Ended => false,
+		Fingers::Idle | Fingers::Scrolled | Fingers::Ended(_) => false,
 	}
 }
 
@@ -432,9 +432,11 @@ pub(super) fn discrete(
 	pos: Vec2,
 	direction: SwipeDirection,
 ) -> bool {
-	if matches!(doc.input.fingers, Fingers::Ended) {
+	if let Fingers::Ended(at) = doc.input.fingers {
 		doc.input.fingers = Fingers::Idle;
-		return true;
+		if doc.now - at < 200.0 {
+			return true;
+		}
 	}
 	if !doc.host.prefs.finger_swipes
 		|| doc.input.two_fingers
@@ -531,11 +533,11 @@ pub(super) fn fingers(
 		// Even if the host suppressed the gesture from the outset, a
 		// discrete repeat after lift still belongs to the canceled trio.
 		(ScrollPhase::Canceled, _) => {
-			doc.input.fingers = Fingers::Ended;
+			doc.input.fingers = Fingers::Ended(doc.now);
 			cancel_fingers(doc, state, pos)
 		},
 		(ScrollPhase::Ended, Fingers::Claimed { target, claimant, direction, travel, last }) => {
-			doc.input.fingers = Fingers::Ended;
+			doc.input.fingers = Fingers::Ended(doc.now);
 			let progress = (travel / s.distance).clamp(0.0, 1.0);
 			let end = if commits(s, progress, last) {
 				doc.input.swipe_claimed = true;

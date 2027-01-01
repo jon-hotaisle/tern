@@ -460,6 +460,8 @@ struct Fingers {
 	last:       Option<DVec2>,
 	/// A page owns the trackpad scroll, including the flick's momentum.
 	scrolling:  bool,
+	/// A coast continues after the contacts leave the trackpad.
+	coasting:   bool,
 	/// This trio already scrolled or dragged, even if the wheel ended first.
 	suppressed: bool,
 }
@@ -476,11 +478,14 @@ impl Fingers {
 	fn page_wheel(&mut self, phase: ScrollPhase, momentum: ScrollPhase, moved: bool) -> bool {
 		// The first coasting step may arrive without the fingers' end. A
 		// fast flick can also carry the last motion on the end itself.
-		let step = if phase == ScrollPhase::None {
+		let step = if matches!(momentum, ScrollPhase::Began | ScrollPhase::Changed)
+			|| phase == ScrollPhase::None
+		{
 			momentum
 		} else {
 			phase
 		};
+		self.coasting = matches!(momentum, ScrollPhase::Began | ScrollPhase::Changed);
 		self.scrolling = match step {
 			// The first nonzero delta may come after the raw touches lift.
 			ScrollPhase::Began => true,
@@ -500,7 +505,7 @@ impl Fingers {
 	) -> Option<(ScrollPhase, DVec2)> {
 		if count != 3 || canceled {
 			self.suppressed = false;
-			if count < 2 || canceled {
+			if !self.coasting && (count < 2 || canceled) {
 				self.scrolling = false;
 			}
 			self.last.take()?;
@@ -3261,6 +3266,7 @@ mod tests {
 		// A quick upward flick coasts with no finger phase. Another
 		// contact mustn't pull the tab strip down between wheel events.
 		assert!(!fingers.page_wheel(ScrollPhase::None, Began, true));
+		assert_eq!(touch(&mut fingers, 1, 0.0), None);
 		assert_eq!(touch(&mut fingers, 3, 0.0), Some((ScrollPhase::Canceled, DVec2::ZERO)));
 		assert!(!fingers.page_wheel(ScrollPhase::None, Changed, true));
 		assert_eq!(touch(&mut fingers, 3, 150.0), None);
