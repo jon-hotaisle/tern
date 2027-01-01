@@ -375,9 +375,28 @@ pub(super) fn move_tabs(app: &mut Tern, from: u64, key: Option<u64>, to: u64, at
 			.pane(from)
 			.and_then(Pane::tabs)
 			.is_some_and(|t| t.len() == 1);
-	if last && let Some(space) = super::guard::locked(app, super::guard::Target::Pane(from)) {
-		super::guard::refuse_locked(app, space);
-		return;
+	if last {
+		use super::guard::{Target, locked, refuse_locked};
+
+		// A newly opened pane can be swapped into a protected tab. Check
+		// the tab too if no split, PiP, covered block or shell takes over.
+		let Some(at) = app.session.tab_of(from) else {
+			return;
+		};
+		let tab = &app.session.tabs[at];
+		let target = if tab.root == crate::layout::Node::Leaf(from)
+			&& tab.pips.is_empty()
+			&& tab.terminal_glimpse.is_none()
+			&& app.session.covered(from).is_none()
+		{
+			Target::Tab(tab.id)
+		} else {
+			Target::Pane(from)
+		};
+		if let Some(space) = locked(app, target) {
+			refuse_locked(app, space);
+			return;
+		}
 	}
 	if app
 		.session
@@ -1674,10 +1693,11 @@ mod tests {
 			.map(|(_, el)| el)
 			.collect();
 		let field = dst.field();
-		let view = dst.view(&app.ui).unwrap();
+		let x = app.ui.rect(field).raw().center().x;
 		assert!(
-			view
-				.tab_gap(&app.ui, field, app.ui.rect(field).raw().center().x)
+			dst.view(&app.ui)
+				.unwrap()
+				.tab_gap(&app.ui, field, x)
 				.is_none()
 		);
 		let head = part(&app.ui, dst.root(), ".kit-web-tab").unwrap();
@@ -1720,6 +1740,25 @@ mod tests {
 				.map(|(_, el)| el)
 				.eq(pages)
 		);
+	}
+
+	#[test]
+	fn a_new_browser_cannot_take_a_protected_tab_with_it() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let first = app.session.focus_id().unwrap();
+		let tab = app.session.tab().unwrap().id;
+		app.session.set_locked(app.session.space, true);
+		let from = app.session.new_browser("https://a.example/", Where::Tab);
+		app.render();
+		assert!(
+			app.session
+				.move_pane(from, first, crate::layout::Place::Swap)
+		);
+		let to = app.session.new_browser("https://b.example/", Where::Tab);
+		app.render();
+		move_tabs(&mut app, from, None, to, 0);
+		assert_eq!(app.session.tab_by_id(tab).unwrap().focus, from);
+		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 1);
 	}
 
 	#[test]
