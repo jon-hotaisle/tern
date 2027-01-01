@@ -1586,9 +1586,12 @@ mod tests {
 		assert!(r.w > 0.0 && r.h > 0.0);
 		let (x, y) = r.center().into();
 		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		app.ui.focus(src.field());
+		assert_eq!(app.ui.focused(), Some(src.field()));
 		app.ui
 			.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		app.drain_deferred();
+		assert_ne!(app.ui.focused(), Some(src.field()));
 		let (x, y) = app.ui.rect(end).raw().center().into();
 		app.ui
 			.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
@@ -1797,6 +1800,10 @@ mod tests {
 		app.session.set_page_profile(from, WebProfile::Private);
 		move_tabs(&mut app, from, None, to, 0);
 		assert_eq!(app.session.pane(from).unwrap().page().unwrap().profile, WebProfile::Private);
+		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 1);
+		app.session.set_page_profile(to, WebProfile::Private);
+		move_tabs(&mut app, from, None, to, 0);
+		assert!(app.session.pane(from).is_some());
 		assert_eq!(app.session.pane(to).unwrap().tabs().unwrap().len(), 1);
 	}
 

@@ -441,7 +441,10 @@ impl Session {
 		let Some(dst) = self.pane(to).and_then(Pane::page) else {
 			return false;
 		};
-		host_of(from) == host_of(to) && src.iter().all(|(_, page)| page.profile == dst.profile)
+		// Private pages use separate ephemeral stores even with equal profiles.
+		host_of(from) == host_of(to)
+			&& dst.profile != WebProfile::Private
+			&& src.iter().all(|(_, page)| page.profile == dst.profile)
 	}
 
 	/// Moves one tab or a whole browser into the gap at `at`. The window

@@ -2365,7 +2365,6 @@ fn press_tab(doc: &mut Document, root: NodeId, key: u64, ev: &mut Event) {
 			edit_tabs(doc, root, TabEdit::Close(key));
 		},
 		PointerButton::Primary => {
-			ev.prevent();
 			ev.stop();
 			edit_tabs(doc, root, TabEdit::Select(key));
 			let (x, y) = (ev.x, ev.y);
