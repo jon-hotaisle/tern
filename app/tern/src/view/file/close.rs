@@ -193,6 +193,9 @@ pub fn guard_close(app: &mut Tern, target: guard::Target) -> bool {
 /// table, in a SQLite block in its place. Unsaved text asks first (Save /
 /// Don't Save / Cancel), the table reading the file as saved.
 pub fn show_table(app: &mut Tern, id: u64) {
+	if !app.files.doc_of_block(id).is_some_and(record::offers_table) {
+		return;
+	}
 	let Some(name) = app
 		.session
 		.pane(id)

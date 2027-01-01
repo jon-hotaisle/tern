@@ -126,7 +126,7 @@ pub(in crate::view) fn preview_file(
 	app: &mut Tern,
 	id: u64,
 	target: &FileRef,
-	mode: Option<Mode>,
+	initial: Option<(Kind, Mode)>,
 	begin: impl FnOnce(&mut Tern, Kind, u64) -> bool + 'static,
 	finish: impl FnOnce(&mut Tern, Result<Previewed, Failure>) + 'static,
 ) {
@@ -139,6 +139,15 @@ pub(in crate::view) fn preview_file(
 			Err(err) => return finish(app, Err(failure(&err))),
 		};
 		let kind = stencil_editor::sniff(&file.path, &head);
+		// A text extension's default isn't a request for model source.
+		// When detection switches viewers, read for the new viewer too.
+		let mode = initial.map(|(before, mode)| {
+			if before == kind {
+				mode
+			} else {
+				crate::session::file::preview_mode(kind, &file.path, &app.session.settings.files, None)
+			}
+		});
 		// A source preview of a model needs the encoding declaration, which
 		// may follow lengthy comments. Use the same bounded prefix as the
 		// text preview, then reuse it if the model turns out to be binary.

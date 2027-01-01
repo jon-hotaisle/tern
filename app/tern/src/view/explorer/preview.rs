@@ -309,7 +309,7 @@ fn load(
 		app,
 		pane_id,
 		target,
-		Some(mode),
+		Some((kind, mode)),
 		move |app, kind, _| {
 			if !app
 				.stage

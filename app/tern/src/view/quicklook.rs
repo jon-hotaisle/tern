@@ -1066,7 +1066,7 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 	let target = file.clone();
 	let mode = editor(app)
 		.and_then(|handle| handle.view(&app.ui))
-		.map(|v| v.mode());
+		.map(|v| (v.kind(), v.mode()));
 	file::preview_file(
 		app,
 		BLOCK,
