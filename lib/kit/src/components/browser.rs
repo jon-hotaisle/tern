@@ -1147,6 +1147,7 @@ impl BrowserView {
 		ui.on_event(strip, EventKind::PointerUp, move |doc, ev| drop_tab(doc, root, Some(&*ev)));
 		ui.on_event(strip, EventKind::PointerCancel, move |doc, _| drop_tab(doc, root, None));
 		ui.observe_size(strip, move |doc, _, _| reveal_tab(doc, root));
+		crate::scroll::wheel_sideways(ui, strip, |_, _| true);
 		// The field and list present as everywhere; the view decides what
 		// their input, keys and choices do.
 		let field = TextField::<()>::default()
@@ -1325,7 +1326,8 @@ impl BrowserView {
 	/// underneath a pointer about to choose an insertion point.
 	pub fn tab_gap(&self, doc: &Document, hit: NodeId, x: f32) -> (usize, NodeId) {
 		if doc.closest(hit, ".kit-web-tabs") != Some(self.strip) {
-			let clipped = doc.rect(self.strip_add).raw().right() > doc.rect(self.strip).raw().right();
+			let clipped =
+				doc.rect_now(self.strip_add).raw().right() > doc.rect_now(self.strip).raw().right();
 			return (self.views.len(), if clipped { self.strip } else { self.strip_add });
 		}
 		let at = self

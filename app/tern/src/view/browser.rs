@@ -1746,6 +1746,19 @@ mod tests {
 			.handle_input(InputEvent::PointerUp { x, y: y + 5.0, button, pointer, mods });
 		app.drain_deferred();
 		assert_eq!(app.session.pane(id).unwrap().tabs().unwrap().shown_index(), 0);
+
+		app.ui.handle_input(InputEvent::Wheel {
+			x,
+			y,
+			dx: 0.0,
+			dy: 80.0,
+			precise: false,
+			phase: stencil_ui::ScrollPhase::None,
+			momentum: stencil_ui::ScrollPhase::None,
+			mods,
+		});
+		app.ui.update(2000.0);
+		assert!(app.ui.node(strip).scroll.x > 0.0);
 	}
 
 	#[test]
