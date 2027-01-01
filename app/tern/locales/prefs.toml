@@ -58806,7 +58806,7 @@ zh-Hans = "Markdown 打开方式"
 zh-Hant = "Markdown 開啟方式"
 
 [prefs.files.markdown_opens_as_hint]
-en = "New Markdown blocks start rendered or as source; {shortcut} switches one block."
+en = "The last view you choose applies to the next Markdown file. Use {shortcut} to switch views."
 ar = "تبدأ كتل Markdown الجديدة معروضة أو بصيغة المصدر؛ ويبدّل {shortcut} بينهما في كتلة واحدة."
 bg = "Новите блокове с Markdown започват изобразени или като изходен текст; {shortcut} превключва един блок."
 bn = "নতুন Markdown ব্লক রেন্ডার করা অবস্থায় বা সোর্স হিসেবে শুরু হয়; {shortcut} একটি ব্লক বদলায়।"

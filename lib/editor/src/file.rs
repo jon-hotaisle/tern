@@ -2432,7 +2432,7 @@ fn touch_edit(ui: &mut UiDocument, root: NodeId) {
 
 /// A mode's name: the mode control's tooltips, the `⋯` menu's rows (a
 /// justfile's Form is its recipes).
-fn mode_label(kind: Kind, mode: Mode) -> Cow<'static, str> {
+pub fn mode_label(kind: Kind, mode: Mode) -> Cow<'static, str> {
 	match mode {
 		Mode::Form if kind == Kind::Tasks => tr!("file_mode.recipes"),
 		Mode::Text => tr!("file_mode.text"),

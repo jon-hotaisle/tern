@@ -75,7 +75,7 @@ fn preview_kind(kind: Kind, path: &std::path::Path, head: &[u8], mode: Option<Mo
 		{
 			Kind::Code
 		},
-		(_, Some(Mode::Hex)) if !kind.is_text() => Kind::Hex,
+		(_, Some(Mode::Hex)) => Kind::Hex,
 		_ => kind,
 	}
 }
@@ -100,8 +100,10 @@ fn source_requires_a_text_model_header() {
 }
 
 #[test]
-fn hex_previews_dont_require_a_whole_binary_or_a_media_player() {
-	for kind in [Kind::Pdf, Kind::Image, Kind::Video, Kind::External, Kind::Model] {
+fn hex_previews_read_original_bytes_without_decoding_or_starting_a_player() {
+	for kind in
+		[Kind::Code, Kind::Markdown, Kind::Pdf, Kind::Image, Kind::Video, Kind::External, Kind::Model]
+	{
 		assert_eq!(preview_kind(kind, std::path::Path::new("file"), &[], Some(Mode::Hex)), Kind::Hex);
 	}
 }

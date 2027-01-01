@@ -337,6 +337,14 @@ pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode, remember: bool) {
 			&& !file.is_note()
 		{
 			app.session.remember_file_mode(&file.path, mode);
+			if pv.kind == Kind::Model
+				&& mode == Mode::Text
+				&& pv.doc.borrow().is_none()
+				&& let Some(target) = pv.target.take()
+			{
+				show_file(app, pane_id, &target);
+				return;
+			}
 		}
 		let doc = pv.doc.borrow();
 		handle.with_view(ui, |ui, fv| fv.set_mode(ui, doc.as_ref(), mode));

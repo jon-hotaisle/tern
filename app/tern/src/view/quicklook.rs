@@ -609,6 +609,22 @@ fn mount_view(app: &mut Tern, body: NodeId, kind: Kind, mode: Mode) -> Preview {
 						&& pop.kind.modes(true).contains(&mode)
 					{
 						app.session.remember_file_mode(&file.path, mode);
+						if pop.kind == Kind::Model
+							&& mode == Mode::Text
+							&& pop
+								.preview
+								.as_ref()
+								.is_some_and(|p| p.doc.borrow().is_none())
+						{
+							// A pending byte read cannot supply the requested source.
+							let (n, file) = (pop.n, file.clone());
+							if let Some(pop) = &mut app.quicklook.pop {
+								pop.ready = None;
+							}
+							handle.with_view(&mut app.ui, |ui, view| view.set_mode(ui, None, mode));
+							load(app, n, &file);
+							return;
+						}
 					}
 					handle.with(&mut app.ui, |ui, view, doc| view.set_mode(ui, doc.as_deref(), mode));
 				},

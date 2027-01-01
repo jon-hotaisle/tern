@@ -337,7 +337,7 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		&[
 			(Mode::Rendered, &stencil_i18n::tr!("prefs.files.rendered")),
 			(Mode::Source, &stencil_i18n::tr!("prefs.files.source")),
-			(Mode::Hex, &stencil_i18n::tr!("file_mode.hex")),
+			(Mode::Hex, &stencil_editor::file::mode_label(stencil_code::Kind::Markdown, Mode::Hex)),
 		],
 		|s| match s.files.view_modes.get("md").map(String::as_str) {
 			Some("hex") => Mode::Hex,
