@@ -127,6 +127,7 @@ pub struct EmbeddedPreview {
 	copy:       Option<file::LocalCopy>,
 	/// An explicit choice takes precedence over a newly detected default.
 	mode:       Option<Mode>,
+	choice:     Option<crate::session::file::ModeChoice>,
 	/// Detected `stencil_code::Kind`.
 	pub kind:   Kind,
 	/// The file's size in bytes, once read (its card's).
@@ -190,6 +191,7 @@ impl EmbeddedPreview {
 			target: None,
 			copy: None,
 			mode: None,
+			choice: None,
 			kind: Kind::Code,
 			size: None,
 			changed: None,
@@ -250,10 +252,17 @@ pub fn show_file(app: &mut Tern, pane_id: u64, target: &FileRef) {
 		.shown_kind(Kind::guess(&target.path));
 	let mode =
 		crate::session::file::preview_mode(kind, &target.path, &app.session.settings.files, None);
-	load(app, pane_id, target, kind, mode);
+	load(app, pane_id, target, kind, mode, None);
 }
 
-fn load(app: &mut Tern, pane_id: u64, target: &FileRef, kind: Kind, mode: Mode) {
+fn load(
+	app: &mut Tern,
+	pane_id: u64,
+	target: &FileRef,
+	kind: Kind,
+	mode: Mode,
+	choice: Option<crate::session::file::ModeChoice>,
+) {
 	let rendered = app.session.settings.files.markdown_rendered;
 	let headless = app.session.ephemeral();
 
@@ -267,6 +276,7 @@ fn load(app: &mut Tern, pane_id: u64, target: &FileRef, kind: Kind, mode: Mode) 
 		pv.target = Some(target.clone());
 		pv.copy = None;
 		pv.mode = None;
+		pv.choice = choice;
 		pv.kind = kind;
 		pv.size = None;
 		pv.changed = None;
@@ -344,7 +354,7 @@ pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode, remember: bool) {
 			&& let Some(file) = &pv.target
 			&& !file.is_note()
 		{
-			app.session.remember_preview_mode(file, pv.kind, mode);
+			pv.choice = app.session.preview_choice(file, pv.kind, mode, pv.loaded);
 			if pv.kind == Kind::Model
 				&& pv
 					.doc
@@ -353,7 +363,8 @@ pub fn set_mode(app: &mut Tern, pane_id: u64, mode: Mode, remember: bool) {
 					.is_none_or(|d| d.meta.size > file::TEXT_BYTES)
 			{
 				let file = file.clone();
-				load(app, pane_id, &file, Kind::Model, mode);
+				let choice = pv.choice;
+				load(app, pane_id, &file, Kind::Model, mode, choice);
 				return;
 			}
 		}
@@ -635,6 +646,11 @@ fn set_status(app: &mut Tern, pane_id: u64, load: Load, note: Option<String>) {
 	let pv = &mut view.preview;
 	pv.loaded = !matches!(load, Load::Opening | Load::Loading { .. });
 	if let (Some(handle), Some(target)) = (pv.view, &pv.target) {
+		if load == Load::Ready
+			&& let Some(choice) = pv.choice.take()
+		{
+			app.session.settle_file_mode(&target.path, pv.kind, choice);
+		}
 		let status = Status {
 			path: target.path.to_string_lossy().into_owned(),
 			load,

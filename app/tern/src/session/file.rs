@@ -858,11 +858,21 @@ impl FileSettings {
 		};
 		kind.modes(true).contains(&mode).then_some(mode)
 	}
+}
 
-	fn mode_change(&self, path: &Path, mode: Mode) -> Option<(String, String)> {
-		let key = view_key(path)?;
-		(self.view_modes.get(key.as_ref()).map(String::as_str) != Some(mode.name()))
-			.then(|| (key.into_owned(), mode.name().to_owned()))
+/// Captured when the user clicks, before a content probe can establish
+/// that the choice belongs to this format. Settings may change meanwhile.
+#[derive(Clone, Copy)]
+pub(crate) struct ModeChoice {
+	pub mode: Mode,
+	order:    u64,
+	previous: Option<Mode>,
+}
+
+impl ModeChoice {
+	pub(crate) fn new(files: &FileSettings, path: &Path, mode: Mode) -> Self {
+		static NEXT: AtomicU64 = AtomicU64::new(0);
+		Self { mode, order: NEXT.fetch_add(1, Ordering::Relaxed), previous: files.file_mode(path) }
 	}
 }
 
@@ -1222,22 +1232,37 @@ impl Session {
 		self.touch();
 	}
 
-	/// A provisional choice must wait for the content probe. Order choices
-	/// by the user's clicks, not by the order the hosts return their reads.
-	pub(crate) fn defer_file_mode(&mut self, id: u64) {
-		if let Some(block) = self.pane(id).and_then(Pane::file)
-			&& let Some(key) = view_key(&block.file.path)
+	/// A slow read must not undo a newer valid choice. A rejected choice
+	/// (e.g. a PNG called .md) never displaces a valid one.
+	fn apply_file_choice(&mut self, key: String, choice: ModeChoice) {
+		let current = self
+			.settings
+			.files
+			.view_modes
+			.get(&key)
+			.and_then(|v| Mode::parse(v));
+		let last = self.file_choices.get(&key);
+		if last.is_some_and(|c| c.order >= choice.order)
+			|| (current != choice.previous && !last.is_some_and(|c| Some(c.mode) == current))
 		{
-			self.pending_file_modes.insert(key.into_owned(), id);
+			return;
+		}
+		self.file_choices.insert(key.clone(), choice);
+		if current != Some(choice.mode) {
+			self
+				.settings
+				.files
+				.view_modes
+				.insert(key, choice.mode.name().to_owned());
+			self.save_settings();
 		}
 	}
 
-	pub(crate) fn settle_file_mode(&mut self, id: u64, path: &Path, kind: Kind, mode: Mode) {
-		if let Some(key) = view_key(path)
-			&& self.pending_file_modes.get(key.as_ref()) == Some(&id)
-			&& self.settings.files.matches_kind(path, kind)
+	pub(crate) fn settle_file_mode(&mut self, path: &Path, kind: Kind, choice: ModeChoice) {
+		if self.settings.files.matches_kind(path, kind)
+			&& let Some(key) = view_key(path)
 		{
-			self.remember_file_mode(path, mode);
+			self.apply_file_choice(key.into_owned(), choice);
 		}
 	}
 
@@ -1252,36 +1277,32 @@ impl Session {
 				.matches_kind(&block.file.path, block.kind)
 			&& let Some(key) = view_key(&block.file.path)
 		{
-			let change = self
-				.settings
-				.files
-				.mode_change(&block.file.path, block.mode);
-			if !self.pending_file_modes.is_empty() {
-				let key = key.into_owned();
-				self.pending_file_modes.remove(&key);
-			}
-			if let Some((key, mode)) = change {
-				self.settings.files.view_modes.insert(key, mode);
-				self.save_settings();
-			}
+			let choice = ModeChoice::new(&self.settings.files, &block.file.path, block.mode);
+			self.apply_file_choice(key.into_owned(), choice);
 		}
 	}
 
-	pub(crate) fn remember_preview_mode(&mut self, file: &FileRef, kind: Kind, mode: Mode) {
-		if !file.is_note() && self.settings.files.matches_kind(&file.path, kind) {
-			self.remember_file_mode(&file.path, mode);
+	/// A preview still waiting for its contents holds the choice until Ready.
+	pub(crate) fn preview_choice(
+		&mut self,
+		file: &FileRef,
+		kind: Kind,
+		mode: Mode,
+		loaded: bool,
+	) -> Option<ModeChoice> {
+		let choice = ModeChoice::new(&self.settings.files, &file.path, mode);
+		if loaded {
+			self.settle_file_mode(&file.path, kind, choice);
+			None
+		} else {
+			Some(choice)
 		}
 	}
 
 	pub(crate) fn remember_file_mode(&mut self, path: &Path, mode: Mode) {
-		if !self.pending_file_modes.is_empty()
-			&& let Some(key) = view_key(path)
-		{
-			self.pending_file_modes.remove(key.as_ref());
-		}
-		if let Some((key, value)) = self.settings.files.mode_change(path, mode) {
-			self.settings.files.view_modes.insert(key, value);
-			self.save_settings();
+		if let Some(key) = view_key(path) {
+			let choice = ModeChoice::new(&self.settings.files, path, mode);
+			self.apply_file_choice(key.into_owned(), choice);
 		}
 	}
 

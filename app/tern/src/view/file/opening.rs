@@ -494,7 +494,7 @@ pub(super) struct Route {
 	/// Which viewer was requested before the header read started.
 	mode:           Option<Mode>,
 	/// An explicit choice made while the file's identity is still unknown.
-	choice:         Option<Mode>,
+	choice:         Option<crate::session::file::ModeChoice>,
 	page:           bool,
 	how:            Where,
 	at_line:        bool,
@@ -507,9 +507,9 @@ pub(super) struct Route {
 
 impl Route {
 	/// Override optional promotions without bypassing the signature probe.
-	pub(super) fn choose(&mut self, mode: Mode) {
+	pub(super) fn choose(&mut self, choice: crate::session::file::ModeChoice) {
 		self.page = false;
-		self.choice = Some(mode);
+		self.choice = Some(choice);
 	}
 }
 
@@ -518,7 +518,6 @@ impl Route {
 /// the promised block id even if the request completes on a later frame.
 pub(super) fn inspect_routes(app: &mut Tern) {
 	if app.files.routes.is_empty() {
-		app.session.pending_file_modes.clear();
 		return;
 	}
 	let files = &mut app.files;
@@ -528,9 +527,6 @@ pub(super) fn inspect_routes(app: &mut Tern) {
 			.and_then(Pane::file)
 			.is_some_and(|b| b.epoch == r.epoch && !b.dirty)
 	});
-	app.session
-		.pending_file_modes
-		.retain(|_, id| files.routes.get(id).is_some_and(|r| r.choice.is_some()));
 	let requests: Vec<_> = files
 		.routes
 		.iter()
@@ -642,7 +638,7 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 		ty,
 		head,
 		route.at_line,
-		route.choice.or(route.mode),
+		route.choice.map(|choice| choice.mode).or(route.mode),
 		&app.session.settings,
 	);
 	let page = route.page && head.is_some() && matches!(ty, Some(T::Html | T::Xhtml));
@@ -675,7 +671,7 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 				if let Some(choice) = route.choice {
 					let kind = head
 						.map_or_else(|| Kind::guess(&path), |bytes| stencil_editor::sniff(&path, bytes));
-					app.session.settle_file_mode(id, &path, kind, choice);
+					app.session.settle_file_mode(&path, kind, choice);
 				}
 				return;
 			},

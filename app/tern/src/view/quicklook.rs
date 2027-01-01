@@ -159,6 +159,7 @@ struct Pop {
 	changed: Option<String>,
 	/// The file loaded or failed.
 	loaded:  bool,
+	choice:  Option<crate::session::file::ModeChoice>,
 	/// The bytes read for it being made ready off the UI thread
 	/// ([`present_preview`]); dropping it calls the work off.
 	ready:   Option<work::Handle<Ready>>,
@@ -541,6 +542,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		size: None,
 		changed: None,
 		loaded: false,
+		choice: None,
 		ready: None,
 		reading: None,
 		copy: None,
@@ -603,12 +605,12 @@ fn mount_view(app: &mut Tern, body: NodeId, kind: Kind, mode: Mode) -> Preview {
 				EditorAction::File(what) => action(app, what),
 				EditorAction::Mode(mode) | EditorAction::RevealMode(mode) => {
 					if matches!(event, EditorAction::Mode(_))
-						&& let Some(pop) = &app.quicklook.pop
+						&& let Some(pop) = &mut app.quicklook.pop
 						&& let Target::File(file, ..) = &pop.target
 						&& !file.is_note()
 						&& pop.kind.modes(true).contains(&mode)
 					{
-						app.session.remember_preview_mode(file, pop.kind, mode);
+						pop.choice = app.session.preview_choice(file, pop.kind, mode, pop.loaded);
 						if pop.kind == Kind::Model
 							&& let Some(preview) = &pop.preview
 							&& preview
@@ -621,9 +623,7 @@ fn mount_view(app: &mut Tern, body: NodeId, kind: Kind, mode: Mode) -> Preview {
 							// the other viewer. Do not render a truncated mesh.
 							let (n, file) = (pop.n, file.clone());
 							preview.doc.borrow_mut().take();
-							if let Some(pop) = &mut app.quicklook.pop {
-								pop.ready = None;
-							}
+							pop.ready = None;
 							handle.with_view(&mut app.ui, |ui, view| view.set_mode(ui, None, mode));
 							load(app, n, &file);
 							return;
@@ -857,6 +857,7 @@ fn show_row(
 		size: None,
 		changed: None,
 		loaded: false,
+		choice: None,
 		ready: None,
 		reading: None,
 		copy: None,
@@ -1329,6 +1330,11 @@ fn status(app: &mut Tern, load: Load, note: Option<String>) {
 	};
 	pop.loaded = !matches!(load, Load::Opening | Load::Loading { .. });
 	if let (Some(preview), Target::File(file, ..)) = (&pop.preview, &pop.target) {
+		if load == Load::Ready
+			&& let Some(choice) = pop.choice.take()
+		{
+			app.session.settle_file_mode(&file.path, pop.kind, choice);
+		}
 		let status = Status {
 			path: file.path.to_string_lossy().into_owned(),
 			load,
@@ -1708,8 +1714,12 @@ mod tests {
 		let mut app = app();
 		let file = FileRef { host: LOCAL, path: "/nowhere/ordinary.md".into() };
 		app.session.remember_file_mode(&file.path, Mode::Hex);
+		let pending = app
+			.session
+			.preview_choice(&file, Kind::Markdown, Mode::Source, false)
+			.unwrap();
 		app.session
-			.remember_preview_mode(&file, Kind::Vector, Mode::Source);
+			.settle_file_mode(&file.path, Kind::Vector, pending);
 		assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Hex));
 		let row = Rect::new(20.0, 120.0, 200.0, 22.0);
 		let side = Rect::new(0.0, 0.0, 240.0, 800.0);

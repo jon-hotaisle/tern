@@ -637,6 +637,37 @@ fn concurrent_header_reads_remember_the_last_choice_even_if_the_first_file_is_re
 }
 
 #[test]
+fn a_misnamed_preview_cannot_displace_a_valid_pending_choice_or_a_settings_change() {
+	let dir = tempfile::tempdir().unwrap();
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "first.md", "# One\n");
+	let id = open_row(&mut app, &file, Where::Tab);
+	editor_host::mode(&mut app, id, Mode::Source);
+	let other = FileRef::local(dir.path().join("other.md"));
+	let pending = app
+		.session
+		.preview_choice(&other, Kind::Markdown, Mode::Rendered, false)
+		.unwrap();
+	app.session
+		.settle_file_mode(&other.path, Kind::Image, pending);
+	loaded_in(&mut app, id);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Source));
+
+	let pending = app
+		.session
+		.preview_choice(&other, Kind::Markdown, Mode::Rendered, false)
+		.unwrap();
+	app.session
+		.settings
+		.files
+		.view_modes
+		.insert("md".into(), "hex".into());
+	app.session
+		.settle_file_mode(&other.path, Kind::Markdown, pending);
+	assert_eq!(app.session.settings.files.file_mode(&file.path), Some(Mode::Hex));
+}
+
+#[test]
 fn a_new_file_can_choose_a_default_before_its_first_save() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = window_on(&hub(), dir.path());
