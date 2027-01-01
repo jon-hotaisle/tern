@@ -14,7 +14,11 @@ pub(in crate::view) fn preview_text(
 	cut: bool,
 ) -> Option<stencil_textbuf::encoding::Decoded> {
 	use stencil_textbuf::encoding;
-	if !kind.is_text() || kind == Kind::Markup && stencil_filetype::sniff_binary(bytes) {
+	if matches!(kind, Kind::Model | Kind::Markup) {
+		if stencil_filetype::sniff_binary(bytes) {
+			return None;
+		}
+	} else if !kind.is_text() {
 		return None;
 	}
 	let end = if !cut {
