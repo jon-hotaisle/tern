@@ -718,43 +718,42 @@ impl Default for WebViewLook {
 	}
 }
 
-/// The page draws the strip itself: a native view sits above the app's
-/// drawing, and covering it with an app overlay would freeze the page.
-/// Keep the address inside the view and out of the page's text and search.
+/// Covering a native view with app chrome would freeze the page. Draw in
+/// the page instead, without inserting nodes into its markup or changing
+/// structural selectors. Leave the page's own generated content alone.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub const LINK_PREVIEW: &str = r"(() => {
-if (window !== window.top || !(document instanceof HTMLDocument)) return;
-let strip, label, changes;
+if (window !== window.top || !document.adoptedStyleSheets) return;
+let sheet, style, active, changes;
 function hide() {
-	if (!changes) return;
+	if (!active) return;
+	active = null;
 	changes.disconnect();
 	changes = null;
-	strip.remove();
-	removeEventListener('pointermove', place, true);
-	removeEventListener('pointerout', hide, true);
-	removeEventListener('pointerdown', hide, true);
+	document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
 }
 function place(event) {
 	const near = event.clientY > innerHeight - 36;
 	const right = near && event.clientX < innerWidth / 2;
 	const width = near ? '48vw' : '70vw';
-	if (strip.style.maxWidth !== width) strip.style.setProperty('max-width', width, 'important');
+	if (style.maxWidth !== width) style.setProperty('max-width', width, 'important');
 	const side = right ? 'right' : 'left';
-	if (strip.style[side] !== '0px') {
-		strip.style.setProperty(right ? 'left' : 'right', 'auto', 'important');
-		strip.style.setProperty(side, '0px', 'important');
-		label.style.borderRadius = right ? '5px 0 0' : '0 5px 0 0';
+	if (style[side] !== '0px') {
+		style.setProperty(right ? 'left' : 'right', 'auto', 'important');
+		style.setProperty(side, '0px', 'important');
+		style.setProperty('border-radius', right ? '5px 0 0' : '0 5px 0 0', 'important');
 	}
 }
 function address(link) {
 	return link.getAttribute('href') ?? (link instanceof SVGAElement ?
 		link.getAttributeNS('http://www.w3.org/1999/xlink', 'href') : null);
 }
-function show(event) {
+function hover(event) {
 	if (!event.isTrusted || event.pointerType === 'touch' || event.buttons) return;
-	hide();
 	const link = event.composedPath().find(node => node instanceof HTMLAnchorElement ||
 		node instanceof HTMLAreaElement || node instanceof SVGAElement);
+	if (active && active === link) return place(event);
+	hide();
 	if (!link || !link.isConnected) return;
 	const href = address(link);
 	if (href === null) return;
@@ -763,39 +762,43 @@ function show(event) {
 	try { url = new URL(href, base); } catch { return; }
 	if (['javascript:', 'data:', 'blob:'].includes(url.protocol)) return;
 	url.username = url.password = '';
-	if (!strip) {
-		strip = document.createElement('div');
-		strip.inert = true;
-		strip.setAttribute('aria-hidden', 'true');
-		strip.style.cssText = `all:initial!important;position:fixed!important;bottom:0!important;
-			max-width:70vw!important;pointer-events:none!important;z-index:2147483647!important`;
-		label = document.createElement('div');
-		label.style.cssText = `color-scheme:light dark;background:ButtonFace;color:ButtonText;
-			font:12px/1.4 system-ui;padding:2px 6px;white-space:nowrap;overflow:hidden;
-			text-overflow:ellipsis;direction:ltr;user-select:none;pointer-events:none;
-			outline:1px solid color-mix(in srgb,ButtonText 16%,transparent)`;
-		strip.attachShadow({mode:'closed'}).append(label);
+
+	const pseudo = ['::after', '::before'].find(p =>
+		['none', 'normal'].includes(getComputedStyle(document.documentElement, p).content));
+	if (!pseudo) return;
+	if (!sheet) {
+		sheet = new CSSStyleSheet();
+		sheet.replaceSync(`:root::after {
+			all:initial!important;position:fixed!important;bottom:0!important;
+			pointer-events:none!important;z-index:2147483647!important;box-sizing:border-box!important;
+			color-scheme:light dark!important;background:ButtonFace!important;color:ButtonText!important;
+			font:12px/1.4 system-ui!important;padding:2px 6px!important;white-space:nowrap!important;
+			overflow:hidden!important;text-overflow:ellipsis!important;direction:ltr!important;
+			unicode-bidi:isolate!important;user-select:none!important;
+			outline:1px solid color-mix(in srgb,ButtonText 16%,transparent)!important;
+		}`);
+		style = sheet.cssRules[0].style;
 	}
-	label.textContent = url.href;
+	sheet.cssRules[0].selectorText = ':root' + pseudo;
+	style.setProperty('content', JSON.stringify(url.href), 'important');
 	place(event);
-	// Keep the body last and its children untouched, including on editable pages.
-	document.documentElement.prepend(strip);
+	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+	active = link;
 	// A link can change under a stationary pointer, including via a new <base>.
 	changes = new MutationObserver(() => {
 		if (!link.isConnected || link.baseURI !== base || address(link) !== href) hide();
 	});
 	changes.observe(link, {attributes:true});
 	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href']});
-	addEventListener('pointermove', place, true);
-	addEventListener('pointerout', hide, true);
-	addEventListener('pointerdown', hide, true);
 }
-addEventListener('pointerover', show, true);
-addEventListener('pointercancel', hide, true);
-addEventListener('blur', hide);
-addEventListener('pagehide', hide);
-addEventListener('popstate', hide);
-addEventListener('hashchange', hide);
+addEventListener('pointerover', hover, true);
+addEventListener('pointermove', event => {
+	// Boundary events between descendants of one shadow host stay inside it.
+	if (event.target.shadowRoot) hover(event);
+	else if (active) place(event);
+}, true);
+for (const type of ['pointerout', 'pointerdown', 'pointercancel']) addEventListener(type, hide, true);
+for (const type of ['blur', 'pagehide', 'popstate', 'hashchange']) addEventListener(type, hide);
 globalThis.navigation?.addEventListener('currententrychange', hide);
 document.addEventListener('visibilitychange', hide);
 })();";
