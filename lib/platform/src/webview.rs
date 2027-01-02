@@ -815,7 +815,6 @@ function hover(event) {
 			all:initial;position:fixed!important;inset:auto!important;
 			width:max-content!important;height:auto!important;min-width:0!important;min-height:0!important;
 			margin:0!important;transform:none!important;pointer-events:none!important;
-			transition:content 1ms allow-discrete;
 			z-index:2147483647;box-sizing:border-box;
 			color-scheme:light dark;background:ButtonFace;color:ButtonText;
 			font:12px/1.4 system-ui;padding:2px 6px;white-space:nowrap;
@@ -846,17 +845,15 @@ function hover(event) {
 			releaseCorner();
 			return;
 		}
+		// A new destination must replace the old one synchronously; the
+		// transition is only for changes made by the page.
+		style.setProperty('transition', 'none', 'important');
+		style.content = value;
 		if (sheets.includes(sheet)) {
-			// A new destination must replace the old one synchronously; the
-			// transition is only for changes made by the page.
-			style.transition = 'none';
-			style.content = value;
-			const owns = ownsCorner();
-			style.transition = 'content 1ms allow-discrete';
-			if (!owns) hide();
+			if (!ownsCorner()) return hide();
+			style.setProperty('transition', 'content 1ms allow-discrete', 'important');
 			return;
 		}
-		style.content = value;
 		for (const slot of freeCorners()) {
 			sheet.cssRules[0].cssRules[0].selectorText = slot.selector;
 			document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
@@ -866,6 +863,7 @@ function hover(event) {
 				document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
 				continue;
 			}
+			style.setProperty('transition', 'content 1ms allow-discrete', 'important');
 			bounds = slot.element === document.body && containsFixed(document.body) ? document.body :
 				containsFixed(document.documentElement) ? document.documentElement : null;
 			if (bounds) {

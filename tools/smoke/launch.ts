@@ -320,7 +320,7 @@ async function verifyLinkPreview(port: number) {
          return new Response(`<!doctype html><head><style>
             head { display:block }
             head::before { content:"Page title" }
-            *::after { position:relative; pointer-events:auto; inset:0 }
+            *::after { position:relative; pointer-events:auto; inset:0; transition:none }
             .reserved::after { content:none }
             @layer reset { .layered::after { position:static!important; pointer-events:auto!important } }
             .keyboard:focus-within::after { content:"Focused" }
