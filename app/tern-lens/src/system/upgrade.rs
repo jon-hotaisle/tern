@@ -116,7 +116,12 @@ impl<'a> Packages<'a> {
 
 	/// The progress formatter truncates the description before the
 	/// phase and byte columns. Only expand a unique, non-exact prefix.
-	fn transfer_name(&self, name: &'a str, version: &str, transfer: &Transfer<'_>) -> &'a str {
+	fn transfer_name(
+		&self,
+		name: &'a str,
+		version: &str,
+		transfer: &Transfer<'_>,
+	) -> Option<&'a str> {
 		if version.is_empty() && !transfer.size.is_empty() && !self.index.contains_key(name) {
 			let mut candidates = self
 				.index
@@ -447,7 +452,19 @@ pub(super) fn view(texts: &[&str], status: Option<i32>) -> Option<Node> {
 				&mut packages
 			};
 			let cask = transfer.kind == "Cask";
-			let name = group.transfer_name(name, version, &transfer);
+			let Some(name) = group.transfer_name(name, version, &transfer) else {
+				// A clipped name can match multiple planned packages. Show
+				// the transfer without inventing another package.
+				if notes.len() < MAX_ROWS && (transfer.state == "Failed" || !transfer.complete()) {
+					let tone = if transfer.state == "Failed" {
+						"error"
+					} else {
+						"muted"
+					};
+					notes.push(build::text(vec![span(line, tone)]));
+				}
+				continue;
+			};
 			let row = group.package(name, version, Some(cask), 0);
 			if row.to.is_empty() {
 				row.to = version;

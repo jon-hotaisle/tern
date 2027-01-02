@@ -2443,6 +2443,19 @@ mod tests {
 	}
 
 	#[test]
+	fn ambiguous_clipped_transfers_do_not_inflate_the_package_count() {
+		let v = run(
+			"brew upgrade",
+			"==> Fetching downloads for: python@3.13 and python@3.14\n✔︎ Bottle python@3.1   \
+			 Downloaded 5MB/5MB\n/opt/homebrew/Cellar/python@3.13/3.13.2: 20 files, \
+			 5MB\n/opt/homebrew/Cellar/python@3.14/3.14.2: 20 files, 5MB\n",
+		);
+		assert_eq!(rows(&v).len(), 2);
+		assert_eq!(cell(&v, 0, "Status").0, "Installed");
+		assert_eq!(cell(&v, 1, "Status").0, "Installed");
+	}
+
+	#[test]
 	fn individual_upgrades_disambiguate_shared_names_and_record_cask_installs() {
 		let v = run(
 			"brew upgrade",
