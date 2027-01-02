@@ -4,7 +4,7 @@
 //!
 //! It offers the blocks it can become ([`entries`]): the New tab button's
 //! strip ([`super::addstrip::BLOCKS`], in its order and with its icons)
-//! with the agent after the terminal and Carly after the rest, then the
+//! with the agent after the terminal and Carly and omp after the rest, then the
 //! block types the current host's plugins offer in the palette. A filter
 //! field heads a grid of tiles, each numbered 1–9 in order while the
 //! filter keeps it. Typing filters (name, command and keywords); ↑ ↓ move
@@ -18,7 +18,7 @@
 //! General.
 //!
 //! The block registers its mount with the stage ([`FACTORY`]); its tiles
-//! fill on its first sync, where the commands' availability can be read.
+//! fill on its first sync. Agent detection may finish while it is open.
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
@@ -37,8 +37,8 @@ const NUMBERS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 /// What a tile opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-	/// A built-in block, through its command.
-	Command(Command),
+	/// A built-in block, including the strip's dedicated omp action.
+	Block(addstrip::Block),
 	/// A plugin block type (`plugin.block`) of the current host.
 	Plugin(String),
 }
@@ -77,8 +77,14 @@ impl Entry {
 			words,
 			title,
 			icon: command.icon().any(),
-			choice: Choice::Command(command),
+			choice: Choice::Block(addstrip::Block::Command(command)),
 		}
+	}
+
+	/// Keep the same indices for keyboard, pointer and deferred actions
+	/// even if detection finishes while a plugin tile is selected.
+	fn available(&self, omp: bool) -> bool {
+		omp || self.choice != Choice::Block(addstrip::Block::Omp)
 	}
 
 	/// Whether it matches every word of `query` (lowercase).
@@ -90,10 +96,8 @@ impl Entry {
 
 /// The block types a chooser offers now, in order.
 ///
-/// First the terminal, the agent, the strip's other blocks and Carly, those
-/// that can open here ([`Command::available`]); then each block type the
-/// current host's Ready plugins offer in the palette.
-pub fn entries(app: &Tern) -> Vec<Entry> {
+/// Keep the numbered commands in place. Put omp next to Carly, before plugins.
+fn entries(app: &Tern) -> Vec<Entry> {
 	let strip: &[(&str, Command)] = &addstrip::BLOCKS;
 	let (lead, rest) = strip.split_at(1);
 	let builtin = lead
@@ -107,6 +111,13 @@ pub fn entries(app: &Tern) -> Vec<Entry> {
 		.filter(|(_, command)| command.available(app))
 		.map(|(name, command)| Entry::command(&name, command))
 		.collect();
+	out.push(Entry {
+		name:   "omp".into(),
+		words:  tr!("stage.chooser.agent").into_owned(),
+		title:  String::new(),
+		icon:   Icon::AppOmp.any(),
+		choice: Choice::Block(addstrip::Block::Omp),
+	});
 	out.extend(app.session.block_offers().map(|offer| Entry {
 		name:   offer.title.to_owned(),
 		words:  offer.plugin.to_owned(),
@@ -138,15 +149,18 @@ enum ChooserAction {
 	Focus,
 }
 
-/// The first block sync supplies the available commands and plugin entries.
+/// The first block sync supplies the commands; agent detection can finish
+/// later.
 struct PaneProps {
 	id:      u64,
+	omp:     bool,
 	entries: Option<Vec<Entry>>,
 }
 
 /// Retained state of [`ChooserPane`].
 struct PaneState {
 	id:      u64,
+	omp:     bool,
 	field:   Option<NodeId>,
 	entries: Option<Vec<Entry>>,
 	query:   String,
@@ -171,7 +185,7 @@ impl PaneState {
 				.unwrap_or_default()
 				.iter()
 				.enumerate()
-				.filter_map(|(i, entry)| entry.matches(&q).then_some(i)),
+				.filter_map(|(i, entry)| (entry.available(self.omp) && entry.matches(&q)).then_some(i)),
 		);
 		self.at = 0;
 	}
@@ -193,6 +207,7 @@ impl RetainedComponent for ChooserPane {
 		doc.append(parent, root);
 		let mut state = PaneState {
 			id:      props.id,
+			omp:     props.omp,
 			field:   None,
 			entries: props.entries,
 			query:   String::new(),
@@ -204,8 +219,15 @@ impl RetainedComponent for ChooserPane {
 	}
 
 	fn patch(doc: &mut Document, root: NodeId, state: &mut PaneState, props: PaneProps) {
-		state.entries = props.entries;
+		let selected = state.selected();
+		state.omp = props.omp;
+		if props.entries.is_some() {
+			state.entries = props.entries;
+		}
 		state.refilter();
+		if let Some(at) = selected.and_then(|i| state.shown.binary_search(&i).ok()) {
+			state.at = at;
+		}
 		reveal_selection(doc, root);
 	}
 
@@ -385,7 +407,7 @@ pub(super) static FACTORY: Factory = Factory {
 
 /// Mounts chooser block `id`'s view in `body`; [`fill`] adds its tiles.
 fn mount(ui: &mut Document, body: NodeId, id: u64) -> ChooserView {
-	let root = ui.mount_component::<ChooserPane>(body, PaneProps { id, entries: None });
+	let root = ui.mount_component::<ChooserPane>(body, PaneProps { id, omp: false, entries: None });
 	ui.on_action::<ChooserAction>(root, move |doc, action| match action {
 		ChooserAction::Choose(entry) => {
 			let entry = *entry;
@@ -408,18 +430,34 @@ fn mount(ui: &mut Document, body: NodeId, id: u64) -> ChooserView {
 	ChooserView { root }
 }
 
-/// Gives chooser block `id` its tiles, once: the blocks it can become
-/// ([`entries`]).
+/// Only the local desktop runs agent detection. A remote chooser runs
+/// commands on its own host, regardless of what's installed here.
+fn offers_omp(app: &Tern, id: u64) -> bool {
+	#[cfg(desktop)]
+	{
+		use crate::session::hosts;
+		hosts::host_of(id) != hosts::LOCAL || app.session.agents.omp()
+	}
+	#[cfg(not(desktop))]
+	{
+		let _ = (app, id);
+		true
+	}
+}
+
 fn fill(app: &mut Tern, id: u64) {
+	let omp = offers_omp(app, id);
+	sync_entries(app, id, omp);
+}
+
+fn sync_entries(app: &mut Tern, id: u64, omp: bool) {
 	let Some(view) = app.stage.registered::<ChooserView>(id) else {
 		return;
 	};
-	if app
-		.ui
-		.component_state::<ChooserPane>(view.root)
-		.is_some_and(|s| s.entries.is_none())
+	if let Some(state) = app.ui.component_state::<ChooserPane>(view.root)
+		&& (state.entries.is_none() || state.omp != omp)
 	{
-		let props = PaneProps { id, entries: Some(entries(app)) };
+		let props = PaneProps { id, omp, entries: state.entries.is_none().then(|| entries(app)) };
 		app.ui.patch_component::<ChooserPane>(view.root, props);
 	}
 }
@@ -487,7 +525,12 @@ fn choose(app: &mut Tern, id: u64, entry: usize) {
 		.stage
 		.registered::<ChooserView>(id)
 		.and_then(|v| app.ui.component_state::<ChooserPane>(v.root))
-		.and_then(|s| s.entries.as_ref()?.get(entry))
+		.and_then(|s| {
+			s.entries
+				.as_ref()?
+				.get(entry)
+				.filter(|e| e.available(s.omp))
+		})
 		.map(|e| e.choice.clone())
 	else {
 		return;
@@ -495,7 +538,7 @@ fn choose(app: &mut Tern, id: u64, entry: usize) {
 	tracing::debug!(pane = id, ?choice, "block chosen");
 	app.session.await_choice(id);
 	match choice {
-		Choice::Command(command) => command.run(app),
+		Choice::Block(block) => block.run(app),
 		Choice::Plugin(kind) => {
 			let host = app.session.current_host();
 			app.session
@@ -515,7 +558,12 @@ pub fn read(app: &Tern, id: u64) -> Value {
 		.and_then(|view| app.ui.component_state::<ChooserPane>(view.root))
 		.and_then(|state| Some((state, state.entries.as_deref()?)))
 	else {
-		let choices: Vec<String> = entries(app).into_iter().map(|e| e.name).collect();
+		let omp = offers_omp(app, id);
+		let choices: Vec<String> = entries(app)
+			.into_iter()
+			.filter(|e| e.available(omp))
+			.map(|e| e.name)
+			.collect();
 		return json!({ "title": crate::session::chooser::TITLE, "choices": choices });
 	};
 	let choices: Vec<&str> = state
@@ -526,4 +574,51 @@ pub fn read(app: &Tern, id: u64) -> Value {
 	let selected = state.selected().map(|i| entries[i].name.as_str());
 	json!({ "title": crate::session::chooser::TITLE, "choices": choices,
 		"selected": selected, "query": state.query.as_str() })
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::{
+		layout::Axis,
+		session::Session,
+		settings::{AgentPlacement, NewBlocks, Settings},
+	};
+
+	#[test]
+	fn detected_omp_replaces_the_chooser_even_with_another_agent_and_new_tab_placement() {
+		let settings = Settings {
+			new_blocks: NewBlocks::Ask,
+			agent_command: "other".into(),
+			agent_placement: AgentPlacement::NewTab,
+			..Settings::default()
+		};
+		let cwd = std::env::temp_dir().join("project");
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let left = app.session.focus_id().unwrap();
+		app.session.split_in(Axis::Row, cwd.clone());
+		app.render();
+		let id = app.session.focus_id().unwrap();
+		let root = app.stage.registered::<ChooserView>(id).unwrap().root;
+		sync_entries(&mut app, id, false);
+		app.ui.emit(root, ChooserAction::Filter("omp".into()));
+		sync_entries(&mut app, id, true);
+		let selected = app
+			.ui
+			.component_state::<ChooserPane>(root)
+			.unwrap()
+			.selected()
+			.unwrap();
+		choose(&mut app, id, selected);
+		let pane = app.session.focused().unwrap();
+		assert_eq!(pane.agent.command.as_deref(), Some("omp"));
+		assert_eq!(pane.dir.path, cwd);
+		assert_eq!(app.session.tab().unwrap().root.leaves(), [left, pane.id]);
+		let agent = entries(&app)
+			.iter()
+			.position(|e| e.choice == Choice::Block(addstrip::Block::Command(Command::NewAgentBlock)))
+			.unwrap();
+		choose(&mut app, left, agent);
+		assert_eq!(app.session.focused().unwrap().agent.command.as_deref(), Some("other"));
+	}
 }

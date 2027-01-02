@@ -54,8 +54,8 @@ const HOVER_MS: f64 = 600.0;
 /// stays hovered (the strip is its aim target).
 const LEAVE_MS: f64 = 250.0;
 
-/// Blocks shared with the chooser. After the terminal the strip offers
-/// omp specifically, the chooser the user's configured agent.
+/// Commands shared with the chooser. The strip inserts omp after the
+/// terminal; the chooser keeps the configured agent there.
 pub const BLOCKS: [(&str, Command); 11] = [
 	("stage.addstrip.terminal", Command::NewShellBlock),
 	("stage.crumbs.files", Command::NewFilesBlock),
@@ -85,6 +85,17 @@ pub enum Block {
 }
 
 impl Block {
+	/// Open the same block from the strip or in a chooser's slot.
+	pub(super) fn run(self, app: &mut Tern) {
+		match self {
+			Self::Command(command) => command.run(app),
+			Self::Omp => {
+				app.session.new_agent_block(String::from(DEFAULT_AGENT));
+				app.render();
+			},
+		}
+	}
+
 	/// The block's drag payload, without the `tern-block:` prefix.
 	pub const fn id(self) -> &'static str {
 		match self {
@@ -510,13 +521,7 @@ pub fn lay(app: &mut Tern, plane: u64, at: Vec2) -> Option<u64> {
 /// right of the active tab.
 fn open_block(app: &mut Tern, block: Block, landing: Landing) {
 	app.session.nav.landing = landing;
-	match block {
-		Block::Command(command) => command.run(app),
-		Block::Omp => {
-			app.session.new_agent_block(String::from(DEFAULT_AGENT));
-			app.render();
-		},
-	}
+	block.run(app);
 	app.session.nav.landing = Landing::Beside;
 }
 
