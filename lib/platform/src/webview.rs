@@ -724,7 +724,7 @@ impl Default for WebViewLook {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub const LINK_PREVIEW: &str = r"(() => {
 if (window !== window.top || !document.adoptedStyleSheets) return;
-let sheet, style, active, changes, bounds, size, onRight, refresh, checkFrame;
+let sheet, style, active, changes, bounds, size, onRight, refresh, checkFrame, corner;
 function hide() {
 	if (!active) return;
 	active = null;
@@ -738,6 +738,7 @@ function hide() {
 	releaseCorner();
 }
 function releaseCorner() {
+	corner = null;
 	if (bounds) {
 		removeEventListener('scroll', align);
 		size.disconnect();
@@ -814,6 +815,7 @@ function hover(event) {
 			all:initial;position:fixed!important;inset:auto!important;
 			width:max-content!important;height:auto!important;min-width:0!important;min-height:0!important;
 			margin:0!important;transform:none!important;pointer-events:none!important;
+			transition:content 1ms allow-discrete;
 			z-index:2147483647;box-sizing:border-box;
 			color-scheme:light dark;background:ButtonFace;color:ButtonText;
 			font:12px/1.4 system-ui;padding:2px 6px;white-space:nowrap;
@@ -827,7 +829,7 @@ function hover(event) {
 	onRight = undefined;
 	place(event);
 	// Watch disabled links too, without adopting a sheet until a URL exists.
-	let href, base, corner;
+	let href, base;
 	const ownsCorner = () => {
 		const box = getComputedStyle(corner.element, corner.pseudo);
 		return box.content === style.content && box.position === 'fixed' && box.pointerEvents === 'none';
@@ -841,12 +843,20 @@ function hover(event) {
 		const value = destination(href, base);
 		const sheets = document.adoptedStyleSheets;
 		if (value === undefined) {
-			corner = null;
 			releaseCorner();
 			return;
 		}
-		style.setProperty('content', value);
-		if (sheets.includes(sheet)) return;
+		if (sheets.includes(sheet)) {
+			// A new destination must replace the old one synchronously; the
+			// transition is only for changes made by the page.
+			style.transition = 'none';
+			style.content = value;
+			const owns = ownsCorner();
+			style.transition = 'content 1ms allow-discrete';
+			if (!owns) hide();
+			return;
+		}
+		style.content = value;
 		for (const slot of freeCorners()) {
 			sheet.cssRules[0].cssRules[0].selectorText = slot.selector;
 			document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
@@ -870,8 +880,6 @@ function hover(event) {
 	};
 	changes = new MutationObserver(() => {
 		refresh();
-		// A descendant can activate a :has() rule on the root. Check the
-		// winning content once before paint, not for every DOM change.
 		if (active && corner && !checkFrame) checkFrame = requestAnimationFrame(() => {
 			checkFrame = null;
 			if (corner && !ownsCorner()) hide();
@@ -894,6 +902,14 @@ addEventListener('pointermove', event => {
 	else if (active) place(event);
 }, true);
 for (const type of ['pointerout', 'pointerdown', 'pointercancel']) addEventListener(type, hide, true);
+// A script can silently change CSS state (e.g. input validity) without
+// dispatching events or mutating the DOM. Observe the winning content
+// itself on engines with discrete transitions, without a polling loop.
+addEventListener('transitionend', event => {
+	if (corner && event.propertyName === 'content' && event.target === corner.element &&
+		event.pseudoElement === corner.pseudo &&
+		getComputedStyle(corner.element, corner.pseudo).content !== style.content) hide();
+}, true);
 // Keyboard, form and viewport changes can activate page styles without
 // a DOM mutation. A subsequent pointer move reacquires a free corner.
 for (const type of ['blur', 'pagehide', 'resize']) addEventListener(type, hide);

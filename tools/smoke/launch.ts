@@ -350,6 +350,9 @@ async function verifyLinkPreview(port: number) {
       'Page style moved the preview into layout or made it intercept clicks');
    await evaluate("history.replaceState(null, '', '/new/')");
    await waitFor('stationary link destination', async () => await preview() === JSON.stringify(`${server.url}new/next`) || undefined);
+   await evaluate("document.querySelector('a').href = 'other'");
+   check(await preview() === JSON.stringify(`${server.url}new/other`), 'Preview kept the previous destination');
+   await evaluate("document.querySelector('a').href = 'next'");
    await mouse(240, 'move');
    check(await preview() === 'none', 'Preview survived pointer exit');
    await evaluate("document.documentElement.className = 'reserved'");
@@ -376,6 +379,13 @@ async function verifyLinkPreview(port: number) {
    await evaluate("document.execCommand('insertText', false, 'invalid')");
    check(await preview() === '"Invalid email"' && await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'relative',
       'Preview displaced the validation message');
+   await evaluate("document.querySelector('input').value = ''");
+   await mouse(240, 'move');
+   await mouse(30, 'move');
+   check(await preview() === JSON.stringify(`${server.url}new/next`), 'Missing preview before scripted validation');
+   await evaluate("document.querySelector('input').value = 'invalid'");
+   await waitFor('scripted page validation', async () => await preview() === '"Invalid email"' &&
+      await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'relative' || undefined);
    await evaluate("document.querySelector('input').remove()");
    await mouse(240, 'move');
    await mouse(30, 'move');
