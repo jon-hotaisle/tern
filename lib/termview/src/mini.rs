@@ -245,8 +245,19 @@ impl Mini {
 	/// including empty lines, and apply resizes at their recorded offsets.
 	pub fn feed_block(&mut self, doc: &mut Document, layout: &BlockLayout, raw: &str, from: usize) {
 		if from == 0 {
+			// Recovery replaces the stream. Selection offsets still use the
+			// old screen's stride and already account for past PTY resizes.
 			self.tab_width = None;
-			self.reset(layout.screen(HISTORY));
+			self.blanks = Blanks::default();
+			self.has_tabs = raw.as_bytes().contains(&b'\t');
+			self.inner.borrow_mut().mirrored = false;
+			let mut applied = 0;
+			self.reflow(doc, |screen, _| {
+				*screen = layout.screen(HISTORY);
+				applied = layout.feed_more(screen, raw, 0, 0, &mut []);
+			});
+			self.resizes = applied;
+			return;
 		}
 		self.has_tabs = self.has_tabs || raw.as_bytes()[from..].contains(&b'\t');
 		let mut applied = self.resizes;
@@ -989,6 +1000,8 @@ mod tests {
 		doc.select_text(start, end);
 		assert_eq!(selection_text(&doc), "xyz");
 		mini.fit(&mut doc, 8, 3, |_| unreachable!());
+		assert_eq!(selection_text(&doc), "xyz");
+		mini.feed_block(&mut doc, &BlockLayout::default(), "abcd\r\nxyz", 0);
 		assert_eq!(selection_text(&doc), "xyz");
 
 		doc.clear_selection();

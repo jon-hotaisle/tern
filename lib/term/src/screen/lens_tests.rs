@@ -714,6 +714,14 @@ fn shrinking_past_one_glyph_does_not_dismantle_the_next() {
 }
 
 #[test]
+fn an_unused_savepoint_cannot_join_a_hard_line_break() {
+	let raw = "abc\x1b[7G\x1b7\r";
+	let layout = crate::BlockLayout { initial: (8, 4), resizes: vec![(raw.len(), 4, 4)] };
+	let replay = Screen::block_screen(&format!("{raw}\nX"), &layout);
+	assert_eq!(replay.scrollback_text().trim_end(), "abc\nX");
+}
+
+#[test]
 fn an_erased_saved_tail_does_not_retire_live_output() {
 	let raw = "old\r\nabcdefghijklm\x1b[2K\x1b7\x1b[H";
 	for cols in [8, 10, 16] {

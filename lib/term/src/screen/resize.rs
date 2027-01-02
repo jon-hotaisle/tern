@@ -533,10 +533,8 @@ impl Screen {
 		let main_saved_dest = if let Some(offset) = saved_tail {
 			let (row, col) = track[0];
 			let dest = to_grid_row(row + (col + offset) / cols);
-			for line in main_grid.range_mut(to_grid_row(row)..dest) {
-				line.wrapped = true;
-				line.preserve_wrap_gap(cols);
-			}
+			// Saving a position in blank space must not soft-wrap the
+			// output there. The program may never restore this cursor.
 			(dest, (col + offset) % cols + usize::from(saved_after_text))
 		} else {
 			(to_grid_row(track[0].0 + saved_gap), track[0].1 + usize::from(saved_after_text))
