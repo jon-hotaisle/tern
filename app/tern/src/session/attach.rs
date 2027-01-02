@@ -598,6 +598,9 @@ struct Presence {
 	moved:         Vec<u64>,
 	/// Native pane ids whose pin or eligibility changed after Inspect was sent.
 	sleep_changed: HashSet<u64>,
+	/// A command boundary or session report since the inspection was sent
+	/// supersedes its chat handles, including when the command has ended.
+	chat_changed:  HashSet<u64>,
 	/// The daemon was asked again ([`Session::relist`]) since `listed`
 	/// was: that first answer's directories are older than the second's.
 	stale:         bool,
@@ -607,6 +610,16 @@ struct Presence {
 	editor:        Option<u64>,
 	/// This window's connection there (its welcome's `conn`).
 	me:            u64,
+}
+
+impl Attached {
+	pub(super) fn chat_changed(&mut self, id: u64) {
+		if let Some(p) = self.presence.get_mut(&host_of(id))
+			&& (p.listed.is_some() || p.relisted.is_some())
+		{
+			p.chat_changed.insert(native(id));
+		}
+	}
 }
 
 /// What a daemon keeps for the next window, in its own ids (scripts edit
@@ -3904,16 +3917,15 @@ impl Session {
 		// We may have missed the end of a command while disconnected.
 		// Let the fresh inspection or subsequent output identify the chat.
 		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
-			pane
-				.commands
-				.handles
-				.apply_var(super::shell_events::HandleVar::OmpSession(None));
+			pane.commands.handles = super::shell_events::HandleTracker::new();
 			pane.agent.listed_omp_session = None;
+			pane.agent.listed_acp_session = None;
 		}
 		let relisted = ask(self);
 		if let Some(p) = self.attached.presence.get_mut(&host) {
 			p.moved.clear();
 			p.sleep_changed.clear();
+			p.chat_changed.clear();
 			p.stale = true;
 			p.relisted = relisted;
 		}
@@ -3982,7 +3994,9 @@ impl Session {
 			.iter_mut()
 			.map(|d| {
 				let sleep = (!p.sleep_changed.contains(&d.pane)).then_some((d.keep_awake, d.can_sleep));
-				(tagged(host, d.pane), d.omp_session_file.take(), d.acp_session.take(), sleep)
+				let chat = (!p.chat_changed.contains(&d.pane))
+					.then(|| (d.omp_session_file.take(), d.acp_session.take()));
+				(tagged(host, d.pane), chat, sleep)
 			})
 			.collect();
 		// A pane the feed told moved since the question was asked is where
@@ -3992,15 +4006,18 @@ impl Session {
 		if p.listed.is_none() && p.relisted.is_none() {
 			p.moved.clear();
 			p.sleep_changed.clear();
+			p.chat_changed.clear();
 		}
 		let dirs: Vec<_> = dirs
 			.into_iter()
 			.map(|d| (tagged(host, d.pane), d.cwd, d.followed))
 			.collect();
-		for (id, omp, acp, sleep) in chats {
+		for (id, chat, sleep) in chats {
 			if let Some(pane) = self.pane_mut(id) {
-				pane.agent.listed_omp_session = omp;
-				pane.agent.listed_acp_session = acp;
+				if let Some((omp, acp)) = chat {
+					pane.agent.listed_omp_session = omp;
+					pane.agent.listed_acp_session = acp;
+				}
 				if let Some((keep_awake, can_sleep)) = sleep {
 					changed |= (pane.keep_awake, pane.can_sleep) != (keep_awake, can_sleep);
 					pane.keep_awake = keep_awake;

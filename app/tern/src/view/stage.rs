@@ -2458,11 +2458,15 @@ pub(super) fn on_screen(app: &Tern) -> Vec<u64> {
 			.map(|root| app.ui.rect_now(root).raw()),
 		_ => None,
 	};
-	// A glimpse or an expanded PiP covers the whole tab.
+	// An expanded block covers the others even if they remain mounted.
 	let front = tab
 		.glimpse
 		.map(|g| g.pane)
-		.or_else(|| shown.iter().copied().find(|&id| app.pip.expanded_is(id)));
+		.or_else(|| shown.iter().copied().find(|&id| app.pip.expanded_is(id)))
+		.or_else(|| match tab.root {
+			Node::Leaf(id) if !tab.sheets.is_empty() => super::workplane::xp::front(app, id),
+			_ => None,
+		});
 	shown.retain(|&id| {
 		if let Some(front) = front {
 			return id == front;

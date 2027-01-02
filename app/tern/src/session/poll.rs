@@ -153,6 +153,7 @@ impl Session {
 				changed = true;
 				match classified {
 					ShellEvent::HandleVar(var) => {
+						self.attached.chat_changed(pane.id);
 						let cleared_omp =
 							matches!(var, HandleVar::OmpSession(None) | HandleVar::AcpSession(Some(_)));
 						let cleared_acp = matches!(var, HandleVar::AcpSession(None));
@@ -201,6 +202,7 @@ impl Session {
 							.observe(pane.id, &pane.dir.path, Some(state), new_prompt);
 					},
 					ShellEvent::CommandStarted { cmdline, cwd } => {
+						self.attached.chat_changed(pane.id);
 						pane.commands.handles.command_started();
 						pane.agent.listed_omp_session = None;
 						pane.agent.listed_acp_session = None;
@@ -239,6 +241,7 @@ impl Session {
 						}
 					},
 					ShellEvent::CommandFinished { exit_status, .. } => {
+						self.attached.chat_changed(pane.id);
 						let _ = pane.commands.handles.command_finished();
 						pane.agent.listed_omp_session = None;
 						pane.agent.listed_acp_session = None;
