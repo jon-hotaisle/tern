@@ -320,9 +320,9 @@ async function verifyLinkPreview(port: number) {
          return new Response(`<!doctype html><head><style>
             head { display:block }
             head::before { content:"Page title" }
-            *::after { position:relative; pointer-events:auto }
+            *::after { position:relative; pointer-events:auto; inset:0 }
             .reserved::after { content:none }
-            html:has(.notification)::after { content:"New message" }
+            html:has([data-loading])::after { content:"New message" }
             .full::before, .full::after, .full body::before, .full body::after { content:"Page decoration" }
             a { position:fixed; left:20px; top:20px; width:160px; height:40px }
          </style></head><body onload="fetch('/ready')"><a href="next"><span>Next</span></a>`,
@@ -341,7 +341,8 @@ async function verifyLinkPreview(port: number) {
    await mouse(30, 'move');
    await waitFor('relative link preview', async () => await preview() === JSON.stringify(`${server.url}old/next`) || undefined);
    check(await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'fixed' &&
-      await evaluate(`getComputedStyle(document.documentElement, '::after').pointerEvents`) === 'none',
+      await evaluate(`getComputedStyle(document.documentElement, '::after').pointerEvents`) === 'none' &&
+      await evaluate(`parseFloat(getComputedStyle(document.documentElement, '::after').height) < 40`),
       'Page style moved the preview into layout or made it intercept clicks');
    await evaluate("history.replaceState(null, '', '/new/')");
    await waitFor('stationary link destination', async () => await preview() === JSON.stringify(`${server.url}new/next`) || undefined);
@@ -354,11 +355,11 @@ async function verifyLinkPreview(port: number) {
    await mouse(240, 'move');
    await evaluate("document.documentElement.className = ''");
    await mouse(30, 'move');
-   await evaluate("document.querySelector('span').className = 'notification'");
+   await evaluate("document.querySelector('span').dataset.loading = 'true'");
    await waitFor('dynamic page decoration', async () => await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'relative' || undefined);
    check(await preview() === '"New message"', 'Preview hid a page notification');
    await evaluate("document.documentElement.className = 'full'");
-   await evaluate("document.querySelector('span').className = ''");
+   await evaluate("delete document.querySelector('span').dataset.loading");
    check(await preview() === '"Page decoration"', 'Preview hid a new page decoration');
    await mouse(240, 'move');
    await mouse(30, 'move');

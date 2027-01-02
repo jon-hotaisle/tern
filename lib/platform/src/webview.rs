@@ -761,18 +761,18 @@ function align() {
 	const box = bounds?.getBoundingClientRect();
 	// Offsets are in local CSS pixels, unlike the viewport rectangle.
 	const bottom = box?.height ? (box.bottom - innerHeight) * bounds.offsetHeight / box.height : 0;
-	style.setProperty('bottom', bottom + 'px');
+	style.setProperty('bottom', bottom + 'px', 'important');
 	const inset = box?.width ? (onRight ? box.right - innerWidth : -box.left) * bounds.offsetWidth / box.width : 0;
-	style.setProperty(onRight ? 'right' : 'left', inset + 'px');
+	style.setProperty(onRight ? 'right' : 'left', inset + 'px', 'important');
 }
 function place(event) {
 	const near = event.clientY > innerHeight - 36;
 	const right = near && event.clientX < innerWidth / 2;
 	const width = near ? '48vw' : '70vw';
-	if (style.maxWidth !== width) style.setProperty('max-width', width);
+	if (style.maxWidth !== width) style.setProperty('max-width', width, 'important');
 	if (onRight !== right) {
 		onRight = right;
-		style.setProperty(right ? 'left' : 'right', 'auto');
+		style.setProperty(right ? 'left' : 'right', 'auto', 'important');
 		align();
 		style.setProperty('border-radius', right ? '5px 0 0' : '0 5px 0 0');
 	}
@@ -812,8 +812,10 @@ function hover(event) {
 		sheet = new CSSStyleSheet();
 		// Let page content added during the hover win the cascade too.
 		sheet.replaceSync(`@layer { :root::after {
-			all:initial;position:fixed!important;bottom:0;
-			pointer-events:none!important;z-index:2147483647;box-sizing:border-box;
+			all:initial;position:fixed!important;inset:auto!important;
+			width:max-content!important;height:auto!important;min-width:0!important;min-height:0!important;
+			margin:0!important;transform:none!important;pointer-events:none!important;
+			z-index:2147483647;box-sizing:border-box;
 			color-scheme:light dark;background:ButtonFace;color:ButtonText;
 			font:12px/1.4 system-ui;padding:2px 6px;white-space:nowrap;
 			overflow:hidden;text-overflow:ellipsis;direction:ltr;
@@ -875,7 +877,7 @@ function hover(event) {
 		});
 	});
 	changes.observe(link, {attributes:true});
-	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href','class','style']});
+	changes.observe(document, {subtree:true, childList:true, attributes:true});
 	for (let root = link.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
 		changes.observe(root, {subtree:true, childList:true});
 	}
