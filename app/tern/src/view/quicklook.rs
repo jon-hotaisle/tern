@@ -153,6 +153,10 @@ struct Pop {
 	web:       Option<Browser>,
 	/// The file's kind (settled by its bytes).
 	kind:      Kind,
+	/// The file's size in bytes, once read (its card's).
+	size:      Option<u64>,
+	/// When it last changed, for a kind shown as its card.
+	changed:   Option<String>,
 	/// None during the read, then whether it succeeded.
 	succeeded: Option<bool>,
 	choice:    Option<crate::session::file::ModeChoice>,
@@ -535,6 +539,8 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		preview: None,
 		web: None,
 		kind,
+		size: None,
+		changed: None,
 		succeeded: None,
 		choice: None,
 		ready: None,
@@ -850,6 +856,8 @@ fn show_row(
 		preview: Some(preview),
 		web: None,
 		kind,
+		size: None,
+		changed: None,
 		succeeded: None,
 		choice: None,
 		ready: None,

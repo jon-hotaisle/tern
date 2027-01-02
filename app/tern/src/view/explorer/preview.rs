@@ -130,6 +130,10 @@ pub struct EmbeddedPreview {
 	choice:        Option<crate::session::file::ModeChoice>,
 	/// Detected `stencil_code::Kind`.
 	pub kind:      Kind,
+	/// The file's size in bytes, once read (its card's).
+	size:          Option<u64>,
+	/// When it last changed, for a kind shown as its card.
+	changed:       Option<String>,
 	/// Sequence number guarding async fetches.
 	seq:           u64,
 	/// None during the read, then whether it succeeded.
