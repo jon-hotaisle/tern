@@ -353,15 +353,7 @@ fn inspect_beside(app: &mut Tern, id: u64, inspector: &WebInspector) {
 fn predict(app: &mut Tern, id: u64, text: &str) {
 	let wake = app.service_wake(Capability::Predictions);
 	// Address suggestions originate here, not on the pane's remote host.
-	#[cfg(target_os = "macos")]
-	let proxy = app
-		.session
-		.settings
-		.browser_proxy
-		.as_ref()
-		.map(|p| p.web().clone());
-	#[cfg(not(target_os = "macos"))]
-	let proxy = local_proxy(&app.session, WebNeeds::Basic).cloned();
+	let proxy = local_proxy(&app.session).cloned();
 	if app.predictions.worker.is_none() {
 		app.predictions.worker = start_predicting();
 	}
@@ -520,7 +512,7 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 		let tabs = cx.pane.tabs().expect("a browser block");
 		let ui = cx.ui;
 		#[cfg(target_os = "macos")]
-		let needs = engine(&cx.session.settings, &tabs.shown().profile);
+		let needs = engine(&cx.session.settings, &tabs.shown().profile, false);
 		#[cfg(not(target_os = "macos"))]
 		let needs = WebNeeds::Basic;
 		let view = mount(ui, cx.slots.body, id, tabs, needs);
@@ -546,18 +538,23 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 /// The browser block's website data store selects the engine for all its
 /// tabs. Only a named profile can override the window's choice.
 #[cfg(target_os = "macos")]
-fn engine(settings: &crate::settings::Settings, profile: &WebProfile) -> WebNeeds {
+pub(super) fn engine(
+	settings: &crate::settings::Settings,
+	profile: &WebProfile,
+	remote: bool,
+) -> WebNeeds {
 	use crate::settings::BrowserEngine;
 
 	let choice = match profile {
 		WebProfile::Named(name) => settings.browser_profile_engines.get(name).copied(),
 		WebProfile::Default | WebProfile::Private => None,
 	};
-	match choice.unwrap_or(settings.browser_engine) {
+	let needs = match choice.unwrap_or(settings.browser_engine) {
 		BrowserEngine::Automatic => WebNeeds::Basic,
 		BrowserEngine::WebKit => WebNeeds::WebKit,
 		BrowserEngine::Chromium => WebNeeds::Chromium,
-	}
+	};
+	routed_engine(needs, remote, settings.browser_proxy.is_some())
 }
 
 /// ABHost has no proxy API. Chromium cannot authenticate to the local
@@ -601,13 +598,10 @@ fn sync_page(app: &mut Tern, id: u64) {
 	#[cfg(target_os = "macos")]
 	let route = session.page_route(id);
 	#[cfg(target_os = "macos")]
-	let needs = app.automation.engine(id).unwrap_or_else(|| {
-		routed_engine(
-			engine(&session.settings, &tabs.shown().profile),
-			route.is_some(),
-			session.settings.browser_proxy.is_some(),
-		)
-	});
+	let needs = app
+		.automation
+		.engine(id)
+		.unwrap_or_else(|| engine(&session.settings, &tabs.shown().profile, route.is_some()));
 	#[cfg(target_os = "macos")]
 	ui.toggle_class(web.toolbar(), "bw-chromium", needs == WebNeeds::Chromium);
 	sync_source(ui, web, id, session.page_file(id).is_some());
@@ -622,26 +616,8 @@ fn sync_page(app: &mut Tern, id: u64) {
 		view.show_profile(ui, store.as_deref());
 		view.show_route(ui, route.as_ref().map(|(via, proxy)| (via.as_str(), proxy)));
 		#[cfg(native)]
-		{
-			// Where the document default cannot take a proxy, keep the
-			// configured route on the slot even if a pinned engine must refuse it.
-			#[cfg(target_os = "macos")]
-			let local = if stencil_platform::webview_proxies() {
-				None
-			} else {
-				session
-					.settings
-					.browser_proxy
-					.as_ref()
-					.map(crate::settings::BrowserProxy::web)
-			};
-			for (_, page) in view.pages() {
-				#[cfg(target_os = "macos")]
-				if route.is_none() {
-					ui.set_web_proxy(page, local);
-				}
-				ui.set_web_addresses(page, served.as_ref());
-			}
+		for (_, page) in view.pages() {
+			ui.set_web_addresses(page, served.as_ref());
 		}
 	});
 }
@@ -947,14 +923,12 @@ pub(super) fn route(
 	}
 }
 
-/// The proxy this machine's pages load through (Settings › General ›
-/// Browser, [`crate::settings::Settings::browser_proxy`]): `None` without
-/// one, and wherever this window's web views take none
-/// (`stencil_platform::webview_proxies`).
+/// The document default also prevents speculative connections outside
+/// the proxy. On macOS a page can use a different engine from the default.
 #[cfg(native)]
-fn local_proxy(session: &crate::session::Session, needs: WebNeeds) -> Option<&WebProxy> {
+fn local_proxy(session: &crate::session::Session) -> Option<&WebProxy> {
 	let proxy = session.settings.browser_proxy.as_ref()?;
-	needs.supports_proxy().then(|| proxy.web())
+	(cfg!(target_os = "macos") || stencil_platform::webview_proxies()).then(|| proxy.web())
 }
 
 /// Use the actual page's route for auxiliary requests too, including when
@@ -971,7 +945,7 @@ pub(super) fn proxy(app: &Tern, id: u64) -> Option<WebProxy> {
 #[cfg(native)]
 pub(super) fn apply_proxy(app: &mut Tern) {
 	let Tern { ui, session, .. } = app;
-	ui.set_web_default_proxy(local_proxy(session, WebNeeds::Basic));
+	ui.set_web_default_proxy(local_proxy(session));
 }
 
 /// `proxy` for Tern's own requests about pages (icons, predicted searches):
@@ -1042,7 +1016,7 @@ pub fn warm_link(app: &mut Tern, id: u64, url: &str) {
 	let profile = app.session.new_page_profile(&pane.dir.path, host);
 	// Warming goes through the default engine only.
 	#[cfg(target_os = "macos")]
-	if engine(&app.session.settings, &profile) != WebNeeds::Basic {
+	if engine(&app.session.settings, &profile, false) != WebNeeds::Basic {
 		return;
 	}
 	app.ui.warm_web(&profile, url);

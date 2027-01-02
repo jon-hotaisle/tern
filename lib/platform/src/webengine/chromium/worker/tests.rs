@@ -45,6 +45,68 @@ fn eval(id: u64, function: &str) -> Command {
 	})
 }
 
+/// A loopback HTTP page in the file fixture runs in its own renderer.
+fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) {
+	use std::{io::Read as _, net::TcpListener};
+
+	let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+	let url = format!("http://{}/child", listener.local_addr().unwrap());
+	let server = Builder::new("child-frame", Qos::User).spawn(move || {
+		let (mut stream, _) = listener.accept().unwrap();
+		stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+		let mut request = [0; 2048];
+		let n = stream.read(&mut request).unwrap();
+		assert!(request[..n].starts_with(b"GET /child "));
+		stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
+			<script>window.first = window.installed; webkit.messageHandlers.stencilFrame.postMessage('child')</script>").unwrap();
+	}).unwrap();
+	let scripts = vec![WebScript {
+		source:     "window.installed = document.readyState".into(),
+		world:      WebWorld::Page,
+		all_frames: true,
+		at_end:     false,
+	}];
+	profile
+		.command((2, Command::Call(20, WebCall::Scripts(scripts))))
+		.unwrap();
+	profile
+		.command((
+			2,
+			eval(
+				21,
+				&format!(
+					"() => {{const f = document.createElement('iframe'); f.src = '{url}'; \
+					 document.body.append(f);}}"
+				),
+			),
+		))
+		.unwrap();
+	until(
+		profile,
+		events,
+		|e| matches!(e, Event::Page(WebPageEvent::Frame { name, main: false, url: child }) if name == "child" && child == url),
+	);
+	server.join().unwrap();
+	let named = || WebCall::Eval {
+		function: "() => window.first".into(),
+		args:     "[]".into(),
+		frame:    Some("child".into()),
+		world:    WebWorld::Page,
+	};
+	profile.command((2, Command::Call(22, named()))).unwrap();
+	until(
+		profile,
+		events,
+		|e| matches!(e, Event::Answer { call: 22, result: Ok(WebAnswer::Value(Some(text))) } if text == r#""loading""#),
+	);
+	profile
+		.command((2, eval(23, "() => document.querySelector('iframe').remove()")))
+		.unwrap();
+	until(profile, events, |e| matches!(e, Event::Answer { call: 23, result: Ok(_) }));
+	profile.command((2, Command::Call(24, named()))).unwrap();
+	until(profile, events, |e| matches!(e, Event::Answer { call: 24, result: Err(_) }));
+}
+
 #[test]
 #[ignore = "downloads Chrome for Testing on first use"]
 fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement() {
@@ -247,6 +309,7 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 		&sibling,
 		|e| matches!(e, Event::Answer { call: 13, result: Ok(WebAnswer::Value(Some(text))) } if text == r#"["Reopened","loading"]"#),
 	);
+	cross_site_frame(&mut profile, &sibling);
 	send(&mut profile, eval(4, "() => confirm('continue?') && window.installed"));
 	until(&mut profile, &events, |e| matches!(e, Event::Page(WebPageEvent::Dialog { .. })));
 	// A paused renderer cannot answer a caret query. Its sibling must

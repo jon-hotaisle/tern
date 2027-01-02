@@ -7,7 +7,10 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use super::Session;
+use super::{
+	Session,
+	protocol::{Client, Target},
+};
 use crate::{
 	DialogKind, ImageEncoding, Modifiers, PointerAction, Rect, WebAnswer, WebCall, WebCookie,
 	WebEdit, WebInput, WebPageEvent, WebScript, WebWorld,
@@ -66,14 +69,27 @@ pub(super) struct Drive {
 	/// Whether the worker should leave JavaScript dialogs for the app to answer.
 	pub(super) dialogs: bool,
 
-	// Everything below is local to one target.
+	buttons:  u32,
+	page:     Documents,
+	children: Vec<Child>,
+}
+
+/// Site isolation gives cross-site iframes their own renderer. Context ids,
+/// script registrations and frame names belong to a CDP session.
+struct Child {
+	target:    Target,
+	documents: Documents,
+}
+
+#[derive(Default)]
+struct Documents {
+	subframe:   bool,
 	setup:      Setup,
 	main:       String,
 	urls:       HashMap<String, String>,
 	contexts:   HashMap<i64, Context>,
 	frames:     HashMap<String, String>,
 	script_ids: Vec<String>,
-	buttons:    u32,
 	dialog:     Option<Dialog>,
 	chooser:    Option<(String, i64)>,
 }
@@ -158,11 +174,27 @@ pub(super) fn call(
 	match op {
 		WebCall::Find { text, backwards } => {
 			let args = json!([text, backwards]).to_string();
-			let id = drive.eval(cdp, FIND_SCRIPT, args, WebWorld::Isolated, None)?;
+			let id = drive
+				.page
+				.eval(cdp, FIND_SCRIPT, args, WebWorld::Isolated, None)?;
 			return Ok(Reply::Waiting { id, work: Work::Eval(true) });
 		},
 		WebCall::Eval { function, args, world, frame } => {
-			let id = drive.eval(cdp, &function, args, world, frame.as_deref())?;
+			let frame = frame.as_deref();
+			let id = if let Some(child) = frame.and_then(|name| {
+				drive
+					.children
+					.iter()
+					.find(|c| c.documents.frames.contains_key(name))
+			}) {
+				let mut sub =
+					Session { client: cdp.client, target: &child.target, focused: cdp.focused };
+				child
+					.documents
+					.eval(&mut sub, &function, args, world, frame)?
+			} else {
+				drive.page.eval(cdp, &function, args, world, frame)?
+			};
 			return Ok(Reply::Waiting { id, work: Work::Eval(false) });
 		},
 		WebCall::Capture { rect, full, scale, format } => {
@@ -221,7 +253,12 @@ pub(super) fn call(
 			)?;
 		},
 		WebCall::Scripts(scripts) => {
-			set_scripts(cdp, &mut drive.script_ids, &scripts)?;
+			set_scripts(cdp, &mut drive.page.script_ids, &scripts)?;
+			for child in &mut drive.children {
+				let mut sub =
+					Session { client: cdp.client, target: &child.target, focused: cdp.focused };
+				set_scripts(&mut sub, &mut child.documents.script_ids, &scripts)?;
+			}
 			drive.settings.scripts = scripts;
 		},
 		WebCall::Agent(agent) => {
@@ -238,17 +275,18 @@ pub(super) fn call(
 			drive.settings.media = media;
 		},
 		WebCall::Dialogs(report) => {
-			if !report && drive.dialog.is_some() {
-				drive.answer_dialog(cdp, false, None)?;
+			if !report && drive.page.dialog.is_some() {
+				drive.page.answer_dialog(cdp, false, None)?;
 			}
 			if !report {
-				drive.chooser = None;
+				drive.page.chooser = None;
 			}
 			drive.dialogs = report;
 		},
-		WebCall::Dialog { accept, text } => drive.answer_dialog(cdp, accept, text)?,
+		WebCall::Dialog { accept, text } => drive.page.answer_dialog(cdp, accept, text)?,
 		WebCall::Files(paths) => {
 			let (_, node) = drive
+				.page
 				.chooser
 				.as_ref()
 				.ok_or_else(|| stencil_i18n::tr!("web_error.no_file_chooser").into_owned())?;
@@ -259,7 +297,7 @@ pub(super) fn call(
 				params["files"] = serde_json::to_value(paths).map_err(|e| format!("files: {e}"))?;
 				cdp.send("DOM.setFileInputFiles", params)?;
 			}
-			drive.chooser = None;
+			drive.page.chooser = None;
 		},
 		WebCall::Insecure(ignore) => {
 			set_insecure(cdp, ignore)?;
@@ -319,18 +357,95 @@ impl Drive {
 		Ok(())
 	}
 
+	fn start(&mut self, cdp: &mut Session<'_>) -> Result<(), String> {
+		self.page.start(cdp, &self.settings)?;
+		self.driven = true;
+		Ok(())
+	}
+
+	pub(super) fn hold_chooser(&mut self, frame: String, node: i64) {
+		self.page.chooser = Some((frame, node));
+	}
+
+	pub(super) fn event(&mut self, method: &str, params: &Value) -> Option<WebPageEvent> {
+		if !self.dialogs && method == "Page.javascriptDialogOpening" {
+			return None;
+		}
+		self.page.event(method, params)
+	}
+
+	pub(super) fn retired(&mut self, id: Option<&str>, session: Option<&str>) {
+		self
+			.children
+			.retain(|child| !child.target.matches(id, session));
+	}
+
+	pub(super) fn owns(&self, session: &str) -> bool {
+		self
+			.children
+			.iter()
+			.any(|child| child.target.session == session)
+	}
+
+	pub(super) fn child_event(
+		&mut self,
+		session: &str,
+		method: &str,
+		params: &Value,
+	) -> Option<WebPageEvent> {
+		let child = self
+			.children
+			.iter_mut()
+			.find(|c| c.target.session == session)?;
+		child.documents.event(method, params)
+	}
+
+	/// Install document-start scripts before the new renderer runs. Even a
+	/// failed setup must release the paused target so its parent can load.
+	pub(super) fn attached(&mut self, client: &mut Client, params: &Value) -> Result<(), String> {
+		let session = params["sessionId"]
+			.as_str()
+			.ok_or("missing child session")?;
+		let mut child = Child {
+			target:    Target {
+				id:      params["targetInfo"]["targetId"]
+					.as_str()
+					.ok_or("missing child target")?
+					.into(),
+				session: session.into(),
+			},
+			documents: Documents { subframe: true, ..Documents::default() },
+		};
+		let mut cdp = Session { client, target: &child.target, focused: false };
+		let setup = (|| {
+			cdp.send("Page.enable", json!({}))?;
+			cdp.send("Runtime.enable", json!({}))?;
+			child.documents.start(&mut cdp, &self.settings)
+		})();
+		if params["waitingForDebugger"] == true {
+			cdp.post("Runtime.runIfWaitingForDebugger", json!({}))?;
+		}
+		setup?;
+		self.children.push(child);
+		Ok(())
+	}
+}
+
+impl Documents {
 	/// Install the host's scripts separately from replaceable app scripts. A
 	/// partial setup must not register duplicate handlers on the next call.
-	fn start(&mut self, cdp: &mut Session<'_>) -> Result<(), String> {
+	fn start(&mut self, cdp: &mut Session<'_>, settings: &Settings) -> Result<(), String> {
 		if self.setup == Setup::Ready {
 			return Ok(());
 		}
 		let tree = cdp.send("Page.getFrameTree", json!({}))?;
 		let root = &tree["frameTree"];
-		root["frame"]["id"]
-			.as_str()
-			.ok_or("drive: no main frame")?
-			.clone_into(&mut self.main);
+		if !self.subframe {
+			root["frame"]["id"]
+				.as_str()
+				.ok_or("drive: no main frame")?
+				.clone_into(&mut self.main);
+		}
 		self.urls.clear();
 		frame_urls(root, &mut self.urls);
 		if self.setup == Setup::New {
@@ -350,24 +465,29 @@ impl Drive {
 			register(cdp, handlers, WebWorld::Isolated, true)?;
 			self.setup = Setup::Both;
 		}
-		let settings = &self.settings;
 		if let Some(agent) = &settings.agent {
 			cdp.client.set_agent(&cdp.target.session, Some(agent))?;
 		}
 		if settings.dark.is_some() || settings.media.is_some() {
 			emulate(cdp, settings.dark, settings.media.as_deref())?;
 		}
-		if settings.insecure {
+		if settings.insecure && !self.subframe {
 			set_insecure(cdp, true)?;
 		}
 		set_scripts(cdp, &mut self.script_ids, &settings.scripts)?;
-		self.driven = true;
+		// This is per-session, not recursive. A child can host yet another site.
+		cdp.send(
+			"Target.setAutoAttach",
+			json!({
+				"autoAttach":true, "waitForDebuggerOnStart":true, "flatten":true,
+				"filter":[{"type":"iframe"}]
+			}),
+		)?;
 		self.setup = Setup::Ready;
 		Ok(())
 	}
 
-	/// Consume a session event. The worker dismisses unreported dialogs.
-	pub(super) fn event(&mut self, method: &str, params: &Value) -> Option<WebPageEvent> {
+	fn event(&mut self, method: &str, params: &Value) -> Option<WebPageEvent> {
 		match method {
 			"Runtime.executionContextCreated" => {
 				let context = &params["context"];
@@ -410,7 +530,7 @@ impl Drive {
 			"Page.frameNavigated" => {
 				let frame = &params["frame"];
 				let id = frame["id"].as_str()?;
-				let main = !frame["parentId"].is_string();
+				let main = !self.subframe && !frame["parentId"].is_string();
 				if main {
 					self.clear_contexts();
 					self.urls.clear();
@@ -430,7 +550,7 @@ impl Drive {
 			"Page.loadEventFired" => {
 				return Some(WebPageEvent::Loaded(self.urls.get(&self.main)?.clone()));
 			},
-			"Page.javascriptDialogOpening" if self.dialogs => {
+			"Page.javascriptDialogOpening" if !self.subframe => {
 				let kind = match params["type"].as_str()? {
 					"alert" => DialogKind::Alert,
 					"confirm" => DialogKind::Confirm,
@@ -471,10 +591,6 @@ impl Drive {
 			_ => {},
 		}
 		None
-	}
-
-	pub(super) fn hold_chooser(&mut self, frame: String, node: i64) {
-		self.chooser = Some((frame, node));
 	}
 
 	fn clear_contexts(&mut self) {
@@ -568,7 +684,9 @@ impl Drive {
 		}
 		Ok(params)
 	}
+}
 
+impl Drive {
 	fn capture(
 		cdp: &mut Session<'_>,
 		text: &str,
@@ -820,7 +938,7 @@ mod tests {
 
 	#[test]
 	fn a_binding_cannot_claim_another_document_or_world_or_survive_frame_detachment() {
-		let mut drive = Drive { main: "top".into(), ..Drive::default() };
+		let mut drive = Documents { main: "top".into(), ..Documents::default() };
 		frame_urls(
 			&json!({
 				"frame": { "id": "top", "url": "https://top.test/" },
@@ -887,7 +1005,7 @@ mod tests {
 
 	#[test]
 	fn unreachable_documents_do_not_commit_or_load_and_a_later_navigation_recovers() {
-		let mut drive = Drive { setup: Setup::Ready, ..Drive::default() };
+		let mut drive = Documents { setup: Setup::Ready, ..Documents::default() };
 		let navigate = "Page.frameNavigated";
 		let load = "Page.loadEventFired";
 		let page = json!({ "frame": { "id": "top", "url": "https://top.test/" } });
@@ -926,7 +1044,6 @@ mod tests {
 		};
 		let mut drive = Drive {
 			driven: true,
-			setup: Setup::Ready,
 			settings: Settings {
 				scripts:  vec![script.clone()],
 				agent:    Some("Test".into()),
@@ -935,12 +1052,16 @@ mod tests {
 				insecure: true,
 			},
 			dialogs: true,
-			dialog: Some(Dialog { default: None }),
-			chooser: Some(("top".into(), 1)),
-			script_ids: vec!["old".into()],
-			main: "top".into(),
-			urls: HashMap::from([("top".into(), "https://top.test/".into())]),
-			frames: HashMap::from([("named".into(), "top".into())]),
+			page: Documents {
+				setup: Setup::Ready,
+				dialog: Some(Dialog { default: None }),
+				chooser: Some(("top".into(), 1)),
+				script_ids: vec!["old".into()],
+				main: "top".into(),
+				urls: HashMap::from([("top".into(), "https://top.test/".into())]),
+				frames: HashMap::from([("named".into(), "top".into())]),
+				..Documents::default()
+			},
 			buttons: 1,
 			..Drive::default()
 		};
@@ -951,9 +1072,9 @@ mod tests {
 		assert_eq!(drive.settings.agent.as_deref(), Some("Test"));
 		assert_eq!(drive.settings.dark, Some(false));
 		assert_eq!(drive.settings.media.as_deref(), Some("print"));
-		assert!(drive.setup == Setup::New && drive.script_ids.is_empty());
-		assert!(drive.dialog.is_none() && drive.chooser.is_none());
-		assert!(drive.frames.is_empty() && drive.urls.is_empty());
+		assert!(drive.page.setup == Setup::New && drive.page.script_ids.is_empty());
+		assert!(drive.page.dialog.is_none() && drive.page.chooser.is_none());
+		assert!(drive.page.frames.is_empty() && drive.page.urls.is_empty());
 		assert_eq!(drive.buttons, 0);
 	}
 

@@ -1067,6 +1067,10 @@ impl Profile<'_> {
 		};
 		if let Some((id, session)) = retired {
 			client.retired(id, session);
+			#[cfg(feature = "webview-drive")]
+			for tab in self.tabs.values_mut() {
+				tab.drive.retired(id, session);
+			}
 			if let Some(tab) = self.tabs.values_mut().find(|tab| {
 				tab.target
 					.as_ref()
@@ -1084,12 +1088,28 @@ impl Profile<'_> {
 			return Ok(());
 		}
 		if let Some(session) = session {
-			if let Some(tab) = self
-				.tabs
-				.values_mut()
-				.find(|t| t.target.as_ref().is_some_and(|v| v.session == session))
-			{
+			let main = |tab: &Tab| tab.target.as_ref().is_some_and(|v| v.session == session);
+			#[cfg(feature = "webview-drive")]
+			if method == "Target.attachedToTarget" {
+				if let Some(tab) = self
+					.tabs
+					.values_mut()
+					.find(|t| main(t) || t.drive.owns(session))
+				{
+					tab.drive.attached(client, &params)?;
+				}
+				return Ok(());
+			}
+			if let Some(tab) = self.tabs.values_mut().find(|t| main(t)) {
 				tab.event(client, method, &mut params)?;
+				return Ok(());
+			}
+			#[cfg(feature = "webview-drive")]
+			for tab in self.tabs.values_mut() {
+				if let Some(page) = tab.drive.child_event(session, method, &params) {
+					tab.output.report(Event::Page(page));
+					break;
+				}
 			}
 		} else {
 			let info = &params["targetInfo"];
