@@ -15,9 +15,9 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-#### Browser blocks
+#### Chromium on macOS
 
-- **Rendering engine**: choose WebKit or Chromium per profile in Settings › General › Browser on macOS; Chromium opens Chrome DevTools in a separate window
+- **Rendering engine**: choose Chromium instead of WebKit per profile in Settings › General › Browser, with Chrome DevTools in a separate window
 
 ## 1.1.0
 
