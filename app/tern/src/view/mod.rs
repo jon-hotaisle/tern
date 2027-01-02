@@ -1973,6 +1973,26 @@ enum LinkOrigin {
 	System,
 }
 
+/// A tmux overlay supplies the link, but its host supplies the placement.
+fn pane_link(session: &Session, id: u64) -> (u64, LinkOrigin) {
+	let (pane, omp) = if let Some(host) = session.mirror_host(id) {
+		let omp = session
+			.mirror_term(id)
+			.is_some_and(|term| term.with_screen_summary(|summary| summary.live_omp));
+		(host, omp)
+	} else {
+		(id, session.pane(id).is_some_and(crate::session::Pane::runs_omp))
+	};
+	(
+		pane,
+		if omp {
+			LinkOrigin::Omp
+		} else {
+			LinkOrigin::InApp
+		},
+	)
+}
+
 fn open_url_from(
 	app: &mut Tern,
 	id: u64,

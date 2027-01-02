@@ -805,6 +805,45 @@ fn omp_web_links_open_tabs_in_the_last_visible_browser_without_replacing_pages()
 	assert_eq!(pages(&app, work), ["https://work.example/"]);
 }
 
+#[test]
+fn a_tmux_omp_link_uses_its_hosts_visible_browser_but_not_a_hidden_split() {
+	use crate::{
+		daemon::wire::TmuxView,
+		session::{
+			Session,
+			file::Where,
+			tests::heard_pane,
+			tmux::{Mirror, Tmux},
+		},
+		settings::{LinkTarget, Settings},
+	};
+
+	let settings = Settings { link_target: LinkTarget::Tern, ..Settings::default() };
+	let mut app = super::Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	let host = app.session.focus_id().unwrap();
+	let (_inbox, _written) = heard_pane(&mut app.session, host);
+	let pane = app.session.pane_mut(host).unwrap();
+	let mut term = pane.term.take().unwrap();
+	term
+		.screen_mut()
+		.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"role\":\"omp.session\"}\x1b\\");
+	let id = host + 1000;
+	let view = TmuxView { mirrors: vec![id], ..TmuxView::default() };
+	pane.tmux = Some(Tmux { view, mirrors: vec![Mirror { id, term: Some(term) }] });
+	let browser = app
+		.session
+		.new_browser("https://one.example/", Where::Beside);
+	let click = |app: &mut super::Tern, url: &str| {
+		app.session.focus(host);
+		super::open_url(app, id, url, stencil_ui::Modifiers::default());
+		app.session.browser_showing(url).unwrap()
+	};
+	assert_eq!(click(&mut app, "https://two.example/"), browser);
+	app.session.solo = true;
+	assert_ne!(click(&mut app, "https://three.example/"), browser);
+	assert_eq!(app.session.browser_showing("https://two.example/"), Some(browser));
+}
+
 /// Live edits parse without errors, whether the source parser reads
 /// declarations with their rules or separately.
 #[test]
