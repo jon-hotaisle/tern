@@ -1196,6 +1196,7 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 	s.pane_mut(id).unwrap().commands.handles.handle =
 		Some(crate::session::shell_events::SessionHandle::Omp("/tmp/old.jsonl".into()));
 	let (second, relisted) = flume::unbounded();
+	s.forget_chat_handles(host);
 	s.ask_again(host, vec![moved("/a")], |_| Some(relisted));
 	assert_eq!(cwd(&s), PathBuf::from("/a"));
 	second.send(inspect("/b")).expect("send");
@@ -1235,6 +1236,7 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 	let mut chat = inspect("/c");
 	chat.panes[0].omp_session_file = Some("/tmp/live.jsonl".into());
 	let (tx, rx) = flume::unbounded();
+	s.forget_chat_handles(host);
 	s.ask_again(host, Vec::new(), |_| Some(rx));
 	tx.send(chat).unwrap();
 	s.hear_host(host);
