@@ -807,8 +807,8 @@ function hover(event) {
 		sheet = new CSSStyleSheet();
 		// Let page content added during the hover win the cascade too.
 		sheet.replaceSync(`@layer { ${selector} {
-			all:initial;position:fixed;bottom:0;
-			pointer-events:none;z-index:2147483647;box-sizing:border-box;
+			all:initial;position:fixed!important;bottom:0;
+			pointer-events:none!important;z-index:2147483647;box-sizing:border-box;
 			color-scheme:light dark;background:ButtonFace;color:ButtonText;
 			font:12px/1.4 system-ui;padding:2px 6px;white-space:nowrap;
 			overflow:hidden;text-overflow:ellipsis;direction:ltr;

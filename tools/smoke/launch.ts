@@ -304,7 +304,7 @@ async function focusRestored(port: number, pane: string, title: string) {
 
 interface Workspace { terminal: string; files: string; chat: string }
 
-// SMOKE_LINK_PREVIEW=1 bun tools/smoke/launch.ts target/debug/tern
+// SMOKE_LINK_PREVIEW=1 bun tools/smoke/launch.ts target/debug/tern (macOS with ABKit)
 async function verifyLinkPreview(port: number) {
    await ctl(port, 'account signed-in');
    let loaded = false;
@@ -320,6 +320,7 @@ async function verifyLinkPreview(port: number) {
          return new Response(`<!doctype html><head><style>
             head { display:block }
             head::before { content:"Page title" }
+            *::after { position:relative; pointer-events:auto }
             .full::before, .full::after, .full body::before, .full body::after { content:"Page decoration" }
             a { position:fixed; left:20px; top:20px; width:160px; height:40px }
          </style></head><body onload="fetch('/ready')"><a href="next"><span>Next</span></a>`,
@@ -337,6 +338,9 @@ async function verifyLinkPreview(port: number) {
    await mouse(240, 'move');
    await mouse(30, 'move');
    await waitFor('relative link preview', async () => await preview() === JSON.stringify(`${server.url}old/next`) || undefined);
+   check(await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'fixed' &&
+      await evaluate(`getComputedStyle(document.documentElement, '::after').pointerEvents`) === 'none',
+      'Page style moved the preview into layout or made it intercept clicks');
    await evaluate("history.replaceState(null, '', '/new/')");
    await waitFor('stationary link destination', async () => await preview() === JSON.stringify(`${server.url}new/next`) || undefined);
    await mouse(240, 'move');
@@ -464,6 +468,10 @@ try {
    writeFileSync(join(config, 'omp', 'state.json'), '{"offered":true}\n');
    if (process.env.SMOKE_LINK_PREVIEW === '1') {
       check(mac, 'WebKit smoke requires macOS');
+      // Keep the isolated home but use the installed engine's trusted mouse input.
+      env.STENCIL_WEBKIT_DIR ??= join(process.env.HOME!, '.o2', 'lib', 'abkit');
+      check(existsSync(join(env.STENCIL_WEBKIT_DIR, 'ABHost')), 'WebKit smoke requires ABKit');
+      env.STENCIL_WEBKIT = 'agent';
       await windowRun('preview', verifyLinkPreview);
       await stopDaemon('preview');
       healthy('preview');
