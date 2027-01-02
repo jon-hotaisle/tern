@@ -665,7 +665,9 @@ fn attach(
 				}}/>
 			);
 			app.ui.set_web_profile(page, &WebProfile::Private);
-			if let Some((_, proxy)) = crate::view::browser::route(&app.session, source) {
+			if let Some((_, proxy)) =
+				crate::view::browser::route(&app.session, source, stencil_webview::WebNeeds::Basic)
+			{
 				app.ui.set_web_proxy(page, Some(&proxy));
 			}
 			app.ui.set_web_isolated(page, true);

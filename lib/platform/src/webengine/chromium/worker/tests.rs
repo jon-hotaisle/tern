@@ -86,6 +86,27 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 	let loaded = |e| matches!(e, Event::Page(WebPageEvent::Loaded(page)) if page == url.as_str());
 	send(&mut profile, Command::Load(url.to_string()));
 	until(&mut profile, &events, loaded);
+	// A child frame can go away while its picker owns presentation.
+	let session = profile.tabs[&1].target.as_ref().unwrap().session.clone();
+	let mut event = |method, params| {
+		profile
+			.message(json!({
+				"sessionId":session, "method":method, "params":params,
+			}))
+			.unwrap()
+	};
+	event(
+		"Runtime.bindingCalled",
+		json!({
+			"name":"__stencilView","executionContextId":800,"payload":"{\"picker\":true}",
+		}),
+	);
+	event("Runtime.executionContextDestroyed", json!({"executionContextId":801}));
+	assert_eq!(profile.tabs[&1].picker, Some(800));
+	profile.message(json!({
+		"sessionId":session,"method":"Runtime.executionContextDestroyed","params":{"executionContextId":800},
+	})).unwrap();
+	assert_eq!(profile.tabs[&1].picker, None);
 	send(
 		&mut profile,
 		eval(

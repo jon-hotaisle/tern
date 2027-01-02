@@ -352,7 +352,12 @@ fn inspect_beside(app: &mut Tern, id: u64, inspector: &WebInspector) {
 #[cfg(native)]
 fn predict(app: &mut Tern, id: u64, text: &str) {
 	let wake = app.service_wake(Capability::Predictions);
-	let proxy = local_proxy(&app.session).cloned();
+	// Address suggestions originate here, not on the pane's remote host.
+	let needs = web(app, id)
+		.and_then(|web| web.page(&app.ui))
+		.and_then(|page| app.ui.web_slot(page))
+		.map_or(WebNeeds::Basic, |slot| slot.needs);
+	let proxy = local_proxy(&app.session, needs).cloned();
 	if app.predictions.worker.is_none() {
 		app.predictions.worker = start_predicting();
 	}
@@ -563,8 +568,8 @@ fn sync_page(app: &mut Tern, id: u64) {
 	};
 	// Its store's name follows switches and session renames.
 	let store = super::webdata::chip_label(session, id);
-	// Its pages load from its host, named in its toolbar.
-	let route = route(session, id);
+	#[cfg(not(target_os = "macos"))]
+	let needs = WebNeeds::Basic;
 	// Its host's files and `localhost` load from there.
 	#[cfg(native)]
 	let served = super::file::served::addresses(session, id);
@@ -575,6 +580,8 @@ fn sync_page(app: &mut Tern, id: u64) {
 		.unwrap_or_else(|| engine(&session.settings, &tabs.shown().profile));
 	#[cfg(target_os = "macos")]
 	ui.toggle_class(web.toolbar(), "bw-chromium", needs == WebNeeds::Chromium);
+	// Its pages load from its host, named in its toolbar.
+	let route = route(session, id, needs);
 	sync_source(ui, web, id, session.page_file(id).is_some());
 	web.with(ui, |ui, view| {
 		#[cfg(target_os = "macos")]
@@ -587,8 +594,22 @@ fn sync_page(app: &mut Tern, id: u64) {
 		view.show_profile(ui, store.as_deref());
 		view.show_route(ui, route.as_ref().map(|(via, proxy)| (via.as_str(), proxy)));
 		#[cfg(native)]
-		for (_, page) in view.pages() {
-			ui.set_web_addresses(page, served.as_ref());
+		{
+			// A document default cannot carry a proxy when the automatic engine
+			// is ABHost. Explicit engines still take the configured local proxy.
+			#[cfg(target_os = "macos")]
+			let local = if stencil_platform::webview_proxies() {
+				None
+			} else {
+				local_proxy(session, needs)
+			};
+			for (_, page) in view.pages() {
+				#[cfg(target_os = "macos")]
+				if route.is_none() {
+					ui.set_web_proxy(page, local);
+				}
+				ui.set_web_addresses(page, served.as_ref());
+			}
 		}
 	});
 }
@@ -867,24 +888,27 @@ pub fn open(app: &mut Tern, url: &str) {
 
 /// Where browser block `id`'s pages load from and through what, for its
 /// toolbar to name and its web view to use ([`Session::page_route`]):
-/// `None` where they load from this machine, and wherever this window's
-/// web views take no proxy (`stencil_platform::webview_proxies`: Windows,
-/// iOS, Android, macOS before 14), which load them from here as before.
+/// `None` where they load from this machine, and wherever the selected
+/// engine takes no proxy.
 ///
 /// [`Session::page_route`]: crate::session::Session::page_route
 #[cfg_attr(
 	wasm,
 	expect(clippy::missing_const_for_fn, reason = "native routes through webview proxies")
 )]
-pub(super) fn route(session: &crate::session::Session, id: u64) -> Option<(String, WebProxy)> {
+pub(super) fn route(
+	session: &crate::session::Session,
+	id: u64,
+	needs: WebNeeds,
+) -> Option<(String, WebProxy)> {
 	#[cfg(wasm)]
 	{
-		let _ = (session, id);
+		let _ = (session, id, needs);
 		None
 	}
 	#[cfg(native)]
 	{
-		if !stencil_platform::webview_proxies() {
+		if !needs.supports_proxy() {
 			return None;
 		}
 		session.page_route(id)
@@ -896,18 +920,17 @@ pub(super) fn route(session: &crate::session::Session, id: u64) -> Option<(Strin
 /// one, and wherever this window's web views take none
 /// (`stencil_platform::webview_proxies`).
 #[cfg(native)]
-fn local_proxy(session: &crate::session::Session) -> Option<&WebProxy> {
+fn local_proxy(session: &crate::session::Session, needs: WebNeeds) -> Option<&WebProxy> {
 	let proxy = session.settings.browser_proxy.as_ref()?;
-	stencil_platform::webview_proxies().then(|| proxy.web())
+	needs.supports_proxy().then(|| proxy.web())
 }
 
-/// The proxy what browser block `id`'s pages name loads through: their
-/// host's ([`route`]), else this machine's ([`local_proxy`]).
+/// Use the actual page's route for auxiliary requests too, including when
+/// automation pins a different engine from the one selected in Settings.
 #[cfg(native)]
-pub(super) fn proxy(session: &crate::session::Session, id: u64) -> Option<WebProxy> {
-	route(session, id)
-		.map(|(_, proxy)| proxy)
-		.or_else(|| local_proxy(session).cloned())
+pub(super) fn proxy(app: &Tern, id: u64) -> Option<WebProxy> {
+	let page = web(app, id)?.page(&app.ui)?;
+	app.ui.web_proxy(page).cloned()
 }
 
 /// Has the window's web views load through the proxy the settings name
@@ -916,7 +939,7 @@ pub(super) fn proxy(session: &crate::session::Session, id: u64) -> Option<WebPro
 #[cfg(native)]
 pub(super) fn apply_proxy(app: &mut Tern) {
 	let Tern { ui, session, .. } = app;
-	ui.set_web_default_proxy(local_proxy(session));
+	ui.set_web_default_proxy(local_proxy(session, WebNeeds::Basic));
 }
 
 /// `proxy` for Tern's own requests about pages (icons, predicted searches):
@@ -1671,6 +1694,30 @@ mod tests {
 		);
 	}
 
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn chromium_takes_the_proxy_even_when_the_automatic_engine_cannot() {
+		let typed = "http://proxy.lan:7890"
+			.parse::<crate::settings::BrowserProxy>()
+			.unwrap();
+		let settings = Settings {
+			shell: "/bin/sh".into(),
+			browser_engine: crate::settings::BrowserEngine::Chromium,
+			browser_proxy: Some(typed.clone()),
+			..Default::default()
+		};
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		app.render();
+		assert_eq!(proxy(&app, id).as_ref(), Some(typed.web()));
+		app.session.settings.browser_engine = crate::settings::BrowserEngine::Automatic;
+		app.render();
+		assert_eq!(
+			proxy(&app, id).as_ref(),
+			stencil_platform::webview_proxies().then(|| typed.web())
+		);
+	}
+
 	#[test]
 	fn the_proxy_setting_carries_the_window_s_pages() {
 		if !stencil_platform::webview_proxies() {
@@ -1690,7 +1737,7 @@ mod tests {
 		app.session.settings.browser_proxy = Some(typed.clone());
 		app.render();
 		assert_eq!(app.ui.web_proxy(page), Some(typed.web()));
-		assert_eq!(proxy(&app.session, id).as_ref(), Some(typed.web()), "its icons too");
+		assert_eq!(proxy(&app, id).as_ref(), Some(typed.web()), "its icons too");
 		app.session.settings.browser_proxy = None;
 		app.render();
 		assert_eq!(app.ui.web_proxy(page), None);

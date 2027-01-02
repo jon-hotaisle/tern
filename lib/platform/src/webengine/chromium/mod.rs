@@ -202,6 +202,12 @@ impl Page {
 		}
 	}
 
+	/// No worker received the open. A new navigation must reacquire the
+	/// profile (for instance, once its previous proxy is no longer in use).
+	pub fn disconnected(&self) -> bool {
+		!matches!(&self.requests, Ok(tx) if !tx.is_disconnected())
+	}
+
 	pub fn load(&self, url: &str) {
 		self.send(Command::Load(url.to_owned()));
 	}

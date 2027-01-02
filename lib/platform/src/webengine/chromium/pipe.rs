@@ -151,7 +151,8 @@ fn read(socket: UnixStream, heard: &flume::Sender<Incoming>, stopped: &flume::Re
 	let mut input = BufReader::with_capacity(64 * 1024, socket);
 	let mut bytes = Vec::new();
 	loop {
-		let next = message(&mut input, &mut bytes).map_or_else(Incoming::Closed, Incoming::Message);
+		let next = message(&mut input, &mut bytes, 100 * 1024 * 1024)
+			.map_or_else(Incoming::Closed, Incoming::Message);
 		let closed = matches!(next, Incoming::Closed(_));
 		// Backpressure rather than discarding events or queuing unbounded
 		// screenshots. The receiver may outlive the pipe during shutdown.
@@ -176,11 +177,10 @@ fn read(socket: UnixStream, heard: &flume::Sender<Incoming>, stopped: &flume::Re
 
 /// Reuse the buffer across frames, bounding even an unterminated message
 /// at the same 100 MiB limit Chrome uses on the other end of the pipe.
-fn message(input: &mut impl BufRead, bytes: &mut Vec<u8>) -> Result<Value, String> {
-	const LIMIT: u64 = 100 * 1024 * 1024;
+fn message(input: &mut impl BufRead, bytes: &mut Vec<u8>, limit: u64) -> Result<Value, String> {
 	bytes.clear();
 	let size = input
-		.take(LIMIT)
+		.take(limit)
 		.read_until(0, bytes)
 		.map_err(|error| format!("Cannot read from Chrome: {error}"))?;
 	match bytes.pop() {
@@ -188,7 +188,18 @@ fn message(input: &mut impl BufRead, bytes: &mut Vec<u8>) -> Result<Value, Strin
 			serde_json::from_slice(bytes).map_err(|error| format!("Invalid Chrome message: {error}"))
 		},
 		None => Err(String::from("Chrome closed its debugging pipe")),
-		Some(_) if size as u64 == LIMIT => Err(String::from("Chrome message exceeds 100 MiB")),
+		Some(_) if size as u64 == limit => {
+			// Chrome prefixes replies with {"id":N,...}. Drain a large PDF or
+			// capture through its delimiter, failing only that pending request.
+			input
+				.skip_until(0)
+				.map_err(|error| format!("Cannot read from Chrome: {error}"))?;
+			let id = bytes
+				.strip_prefix(b"{\"id\":")
+				.and_then(|rest| rest.split(|&b| b == b',').next())
+				.and_then(|digits| serde_json::from_slice::<u64>(digits).ok());
+			Ok(serde_json::json!({"id":id,"error":{"message":"Chrome message exceeds 100 MiB"}}))
+		},
 		Some(_) => Err(String::from("Chrome closed its debugging pipe mid-message")),
 	}
 }
@@ -202,8 +213,20 @@ mod tests {
 		let wire = b"{\"text\":\"a\\u0000b\"}\0{\"id\":1}\0{\"id\":2}";
 		let mut input = BufReader::with_capacity(7, &wire[..]);
 		let mut bytes = Vec::new();
-		assert_eq!(message(&mut input, &mut bytes).unwrap()["text"], "a\0b");
-		assert_eq!(message(&mut input, &mut bytes).unwrap()["id"], 1);
-		assert!(message(&mut input, &mut bytes).is_err());
+		assert_eq!(message(&mut input, &mut bytes, 64).unwrap()["text"], "a\0b");
+		assert_eq!(message(&mut input, &mut bytes, 64).unwrap()["id"], 1);
+		assert!(message(&mut input, &mut bytes, 64).is_err());
+	}
+
+	#[test]
+	fn oversized_capture_fails_its_call_and_preserves_the_next_reply() {
+		let wire =
+			b"{\"id\":123,\"result\":{\"data\":\"abcdabcdabcdabcd\"}}\0{\"id\":124,\"result\":{}}\0";
+		let mut input = BufReader::with_capacity(7, &wire[..]);
+		let mut bytes = Vec::new();
+		let reply = message(&mut input, &mut bytes, 32).unwrap();
+		assert_eq!(reply["id"], 123);
+		assert!(reply["error"]["message"].is_string());
+		assert_eq!(message(&mut input, &mut bytes, 32).unwrap()["id"], 124);
 	}
 }

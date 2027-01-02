@@ -345,6 +345,20 @@ pub enum WebNeeds {
 	Chromium,
 }
 
+impl WebNeeds {
+	/// Whether this page's engine can use a proxy, which need not be the
+	/// same as the automatic engine's capability ([`webview_proxies`]).
+	pub fn supports_proxy(self) -> bool {
+		match self {
+			#[cfg(target_os = "macos")]
+			Self::Chromium => true,
+			#[cfg(target_os = "macos")]
+			Self::WebKit => crate::mac::web_proxies(),
+			Self::Basic | Self::Media => webview_proxies(),
+		}
+	}
+}
+
 /// A history or loading command for a web view
 /// ([`Host::webview_go`](crate::Host::webview_go)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

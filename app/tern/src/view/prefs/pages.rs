@@ -197,7 +197,7 @@ fn browser(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		|s, v| s.browser_close_on_open = v,
 	);
 	#[cfg(native)]
-	if stencil_platform::webview_proxies() {
+	if cfg!(target_os = "macos") || stencil_platform::webview_proxies() {
 		browser_proxy(doc, prefs, model, sec);
 	}
 	if stencil_platform::webview_pinch_to_page() {
@@ -1891,7 +1891,7 @@ mod tests {
 	/// included), and a text that is none leaves the one there was.
 	#[test]
 	fn a_typed_proxy_applies_once_done_and_only_when_it_reads() {
-		if !stencil_platform::webview_proxies() {
+		if !cfg!(target_os = "macos") && !stencil_platform::webview_proxies() {
 			return;
 		}
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };

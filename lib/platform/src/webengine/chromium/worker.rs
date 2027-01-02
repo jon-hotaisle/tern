@@ -244,6 +244,20 @@ fn store_profile(dir: &Path) -> Profile<'_> {
 }
 
 #[test]
+fn a_profile_can_retry_with_another_proxy_once_the_old_window_closes() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("profile");
+	let proxy = Some("http://localhost:7890".to_owned());
+	let mut live = RUNNING.lock();
+	let old = persistent(&mut live, path.clone(), None, false).unwrap();
+	assert!(persistent(&mut live, path.clone(), proxy.clone(), false).is_err());
+	drop(old);
+	let new = persistent(&mut live, path.clone(), proxy.clone(), false).unwrap();
+	assert!(new.same_channel(&persistent(&mut live, path.clone(), proxy, false).unwrap()));
+	assert!(persistent(&mut live, path, None, false).is_err());
+}
+
+#[test]
 fn locked_clear_survives_the_requester_and_spares_data_written_after_reopen() {
 	let family = tempfile::tempdir().unwrap();
 	let dir = family.path().join(store_key("work"));
@@ -380,7 +394,7 @@ struct Tab {
 	world:           Option<String>,
 	caret:           Option<u64>,
 	chooser:         Option<Chooser>,
-	picker:          bool,
+	picker:          Option<i64>,
 	picker_shot:     Option<u64>,
 	#[cfg(feature = "webview-drive")]
 	drive:           super::drive::Drive,
@@ -408,7 +422,7 @@ impl Tab {
 			world: None,
 			caret: None,
 			chooser: None,
-			picker: false,
+			picker: None,
 			picker_shot: None,
 			#[cfg(feature = "webview-drive")]
 			drive: super::drive::Drive::default(),
@@ -418,7 +432,7 @@ impl Tab {
 	fn clear_document(&mut self) {
 		self.world = None;
 		self.chooser = None;
-		self.picker = false;
+		self.picker = None;
 		self.picker_shot = None;
 		if self.caret.take().is_some() {
 			self.output.caret(None);
@@ -614,6 +628,13 @@ impl Tab {
 		{
 			self.clear_document();
 		}
+		// An iframe can disappear without ever sending picker:false.
+		if method == "Runtime.executionContextDestroyed"
+			&& self.picker.is_some_and(|id| p["executionContextId"] == id)
+		{
+			self.picker = None;
+			self.picker_shot = None;
+		}
 		if self.chooser.as_ref().is_some_and(|c| match method {
 			"Page.frameDetached" => p["frameId"] == c.frame,
 			"Page.frameNavigated" => p["frame"]["id"] == c.frame,
@@ -637,7 +658,7 @@ impl Tab {
 		match method {
 			"Page.screencastFrame" => {
 				if let Some(data) = cdp.frame(p, self.layout, &mut self.stream)?
-					&& !self.picker
+					&& self.picker.is_none()
 				{
 					Frames::submit(&self.frames, &self.output, data);
 				}
@@ -702,8 +723,11 @@ impl Tab {
 				}
 			},
 			"Runtime.bindingCalled" => {
-				if let Some(open) = protocol::binding(&self.output, p, self.history) {
-					self.picker = open;
+				if let Some(open) = protocol::binding(&self.output, p, self.history)
+					&& let Some(context) = p["executionContextId"].as_i64()
+					&& (open || self.picker == Some(context))
+				{
+					self.picker = open.then_some(context);
 					// Coalesce snapshots while a widget is open. Always capture
 					// its dismissal even when a previous frame is still in flight.
 					if self.visible && (!open || self.picker_shot.is_none()) {

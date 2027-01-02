@@ -2176,6 +2176,27 @@ impl Entry {
 			})
 	}
 
+	fn chromium(&self) -> Page {
+		let view = self.view.clone();
+		Page::Chromium(chromium::Page::open(
+			self.web.store.as_deref(),
+			self.web.family.as_deref(),
+			self.proxy.as_ref().map(KeptProxy::get),
+			report(&self.web, &self.target, &self.address),
+			sink(&self.web),
+			move |cursor| view.set_cursor(cursor),
+			file_chooser(self.view.clone()),
+		))
+	}
+
+	fn retry_chromium(&self) -> bool {
+		if !matches!(&*self.web.page.borrow(), Some(Page::Chromium(page)) if page.disconnected()) {
+			return false;
+		}
+		self.replace_page(self.chromium());
+		true
+	}
+
 	/// Opens a page of a new host in place of the one that failed, laid
 	/// out, shown and focused as the view is, loading its address.
 	///
@@ -2183,6 +2204,11 @@ impl Entry {
 	/// No host starts (ABKit was given up).
 	fn reopen(&self) -> Result<(), String> {
 		let page = open_hosted(&self.web, &self.target, &self.address)?;
+		self.replace_page(page);
+		Ok(())
+	}
+
+	fn replace_page(&self, page: Page) {
 		tracing::debug!(id = self.web.id.0, "web page reopened");
 		let (width, height, scale) = self.web.layout.get();
 		if width > 0 {
@@ -2199,7 +2225,6 @@ impl Entry {
 			page.load(&url);
 		}
 		drop(self.web.page.replace(Some(page)));
-		Ok(())
 	}
 
 	/// An in-process engine must keep drawing for scripts. A hosted page
@@ -2379,21 +2404,12 @@ impl Views {
 		};
 		entry.placement().arrange(|_| {});
 		entry.placement().restyle();
-		let address = Rc::clone(&entry.address);
 		self.0.push(entry);
+		let entry = self.0.last().unwrap();
 		let opened = if needs == crate::WebNeeds::Chromium {
-			let view = web.present.borrow().view.clone();
-			Ok(Page::Chromium(chromium::Page::open(
-				web.store.as_deref(),
-				web.family.as_deref(),
-				proxy,
-				report(&web, &target, &address),
-				sink(&web),
-				move |cursor| view.set_cursor(cursor),
-				file_chooser(web.present.borrow().view.clone()),
-			)))
+			Ok(entry.chromium())
 		} else {
-			open(&web, &target, &address, store, proxy)
+			open(&web, &target, &entry.address, store, proxy)
 		};
 		let page = match opened {
 			Ok(page) => page,
@@ -2499,13 +2515,17 @@ impl Views {
 	pub fn navigate(&self, id: WebViewId, url: &str) {
 		if let Some(entry) = self.entry(id) {
 			url.clone_into(&mut entry.address.borrow_mut());
-			entry.web.with_page(|page| page.load(url));
+			if !entry.retry_chromium() {
+				entry.web.with_page(|page| page.load(url));
+			}
 		}
 	}
 
 	/// Moves web view `id` through its history, reloads or stops it.
 	pub fn go(&self, id: WebViewId, nav: WebNav) {
-		if let Some(entry) = self.entry(id) {
+		if let Some(entry) = self.entry(id)
+			&& !(nav == WebNav::Reload && entry.retry_chromium())
+		{
 			entry.web.with_page(|page| page.go(nav));
 		}
 	}
