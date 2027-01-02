@@ -881,6 +881,15 @@ mod tests {
 		inbox.push(b"\x1b]133;D;0\x07");
 		app.session.poll();
 		assert_ne!(open_url(&mut app, "https://shell.example/"), browser);
+
+		app.session.focus(browser);
+		inbox.push(b"\x1b]133;A\x07\x1b]133;C;cmdline=omp\x07\x1b]7501;state=working:app=omp\x07");
+		inbox.push(b"\x1b]133;A\x07\x1b]133;B\x07hi\x1b]133;C\x07\x1b]133;D;0\x07\x1b]7501;state=done:app=omp\x07");
+		app.session.poll();
+		assert_eq!(open_url(&mut app, "https://reply.example/"), browser);
+		inbox.push(b"\x1b]133;D;0\x07\x1b]133;A\x07");
+		app.session.poll();
+		assert_ne!(open_url(&mut app, "https://prompt.example/"), browser);
 	}
 
 	#[test]

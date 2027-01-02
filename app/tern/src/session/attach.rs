@@ -3131,6 +3131,12 @@ impl Session {
 				break;
 			}
 			if let Some(taken) = daemon.take_terminal_meta(native(pane.id), config.clone()) {
+				if pane.instance != 0 && pane.instance != taken.instance {
+					// Another window can restart a shell without this one seeing
+					// its last command end. An outstanding listing predates it too.
+					self.attached.chat_changed(pane.id);
+					pane.forget_chat_handles();
+				}
 				install_taken_terminal(pane, taken, daemon, Some(&mut self.attached.histories));
 				self.attached.resyncs.remove(&pane.id);
 				changed = true;
@@ -3872,9 +3878,7 @@ impl Session {
 	/// reattach.
 	fn forget_chat_handles(&mut self, host: HostId) {
 		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
-			pane.commands.handles = super::shell_events::HandleTracker::new();
-			pane.agent.listed_omp_session = None;
-			pane.agent.listed_acp_session = None;
+			pane.forget_chat_handles();
 		}
 	}
 
