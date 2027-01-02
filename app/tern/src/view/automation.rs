@@ -1746,6 +1746,20 @@ fn page_report(app: &mut Tern, block: u64, node: NodeId, event: &WebPageEvent) {
 			driven.dialog = accept.is_none();
 			accept.map(|accept| WebCall::Dialog { accept, text: default.clone().filter(|_| accept) })
 		},
+		WebPageEvent::ChooserClosed => {
+			driven.chooser = false;
+			// A files request already in flight may now fail. Retrying that
+			// answer cannot bring back the dismissed input.
+			for waiting in app.automation.waiting.values_mut() {
+				if let Waiting::Relay { block: owner, held, .. } = waiting
+					&& *owner == block
+					&& *held == Some(Held::Chooser)
+				{
+					*held = None;
+				}
+			}
+			None
+		},
 		WebPageEvent::Chooser { .. } => {
 			let preset = driven.preset.take();
 			json["handled"] = json!(preset.is_some());
@@ -1843,6 +1857,36 @@ mod tests {
 		] {
 			assert!(remote_may(name, &op).is_ok(), "{name}");
 		}
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn a_removed_file_input_leaves_files_available_to_preset_the_next_chooser() {
+		use crate::{
+			session::{Session, file::Where},
+			settings::Settings,
+		};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let block = app.session.new_browser("https://example.com", Where::Tab);
+		app.render();
+		let node = app
+			.stage
+			.registered::<Browser>(block)
+			.unwrap()
+			.page(&app.ui)
+			.unwrap();
+		let lua = Lua::new();
+		driven(&mut app, block, node);
+		let chooser = WebPageEvent::Chooser { multiple: false, directories: false };
+		page_report(&mut app, block, node, &chooser);
+		page_report(&mut app, block, node, &WebPageEvent::ChooserClosed);
+		let files = json!({"op":"files","block":block,"paths":["/tmp/next.txt"]});
+		call(&mut app, &lua, 1, &files);
+		page_report(&mut app, block, node, &chooser);
+		let events = app.automation.blocks[0].ring.since(0);
+		assert_eq!(events["events"][0]["handled"], false);
+		assert_eq!(events["events"][2]["handled"], true);
 	}
 
 	#[cfg(native)]

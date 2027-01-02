@@ -321,6 +321,7 @@ pub fn page_json(event: &WebPageEvent) -> Json {
 		WebPageEvent::Chooser { multiple, directories } => {
 			json!({ "type": "chooser", "multiple": multiple, "directories": directories })
 		},
+		WebPageEvent::ChooserClosed => json!({ "type": "chooser-closed" }),
 		WebPageEvent::Download { id, url, path, state } => {
 			let mut out = json!({
 				"type": "download",

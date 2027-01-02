@@ -1331,19 +1331,14 @@ impl Host {
 		needs: crate::WebNeeds,
 	) -> WebViewId {
 		let id = WebViewId::next();
-		// The document proxy also applies to non-browser views. Prefer
-		// system WebKit over ABHost for those, or fail without connecting.
-		let needs = if proxy.is_some() && !needs.supports_proxy() {
-			if !crate::WebNeeds::WebKit.supports_proxy() {
-				super::webview::Target::new(id, &self.view).report(crate::WebViewEvent::Failed(
-					stencil_i18n::tr!("system.unsupported").into_owned(),
-				));
-				return id;
-			}
-			crate::WebNeeds::WebKit
-		} else {
-			needs
-		};
+		// Routing must be resolved before the app pins the engine and store.
+		// Never silently switch a driven view or make a direct connection.
+		if proxy.is_some() && !needs.supports_proxy() {
+			super::webview::Target::new(id, &self.view).report(crate::WebViewEvent::Failed(
+				stencil_i18n::tr!("system.unsupported").into_owned(),
+			));
+			return id;
+		}
 		if needs == crate::WebNeeds::Chromium || (needs != crate::WebNeeds::WebKit && wpe::enabled())
 		{
 			self

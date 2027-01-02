@@ -1671,6 +1671,14 @@ mod tests {
 		let lua = mlua::Lua::new();
 		let restrict = serde_json::json!({"op":"allow", "block":id, "hosts":["b.example"]});
 		super::super::automation::call(&mut app, &lua, 1, &restrict);
+		let typed = "http://proxy.lan:7890"
+			.parse::<crate::settings::BrowserProxy>()
+			.unwrap();
+		app.session.settings.browser_proxy = Some(typed.clone());
+		app.render();
+		check(&app, WebNeeds::Basic, routed_engine(WebNeeds::Basic, false, true));
+		assert_eq!(app.ui.web_proxy(second), Some(typed.web()));
+		app.session.settings.browser_proxy = None;
 		app.session.settings.browser_engine = BrowserEngine::Chromium;
 		app.render();
 		check(&app, WebNeeds::Basic, WebNeeds::Chromium);

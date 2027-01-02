@@ -8,7 +8,7 @@ use crate::{WebAnswer, WebCall, WebPageEvent, WebScript, WebWorld};
 fn until(
 	profile: &mut Profile<'_>,
 	events: &flume::Receiver<Event>,
-	accept: impl Fn(Event) -> bool,
+	mut accept: impl FnMut(Event) -> bool,
 ) -> bool {
 	let mut beforeunload = false;
 	let deadline = Instant::now() + Duration::from_secs(10);
@@ -19,21 +19,31 @@ fn until(
 				return beforeunload;
 			}
 		}
-		let client = profile.client.as_mut().unwrap();
-		let message = client.pending.pop_front().unwrap_or_else(|| {
-			match client
-				.incoming
-				.recv_deadline(deadline)
-				.unwrap_or_else(|error| panic!("waiting for the event at {caller}: {error}"))
-			{
-				Incoming::Message(message) => message,
-				Incoming::Closed(why) => panic!("{why}"),
-			}
-		});
-		beforeunload |= message["method"] == "Page.javascriptDialogOpening"
-			&& message["params"]["type"] == "beforeunload";
-		profile.message(message).unwrap();
+		beforeunload |= pump(profile, deadline, caller).1;
 	}
+}
+
+fn pump(
+	profile: &mut Profile<'_>,
+	deadline: Instant,
+	caller: &std::panic::Location<'_>,
+) -> (Option<u64>, bool) {
+	let client = profile.client.as_mut().unwrap();
+	let message = client.pending.pop_front().unwrap_or_else(|| {
+		match client
+			.incoming
+			.recv_deadline(deadline)
+			.unwrap_or_else(|error| panic!("waiting for the event at {caller}: {error}"))
+		{
+			Incoming::Message(message) => message,
+			Incoming::Closed(why) => panic!("{why}"),
+		}
+	});
+	let beforeunload = message["method"] == "Page.javascriptDialogOpening"
+		&& message["params"]["type"] == "beforeunload";
+	let id = message["id"].as_u64();
+	profile.message(message).unwrap();
+	(id, beforeunload)
 }
 
 fn eval(id: u64, function: &str) -> Command {
@@ -46,20 +56,88 @@ fn eval(id: u64, function: &str) -> Command {
 }
 
 /// A loopback HTTP page in the file fixture runs in its own renderer.
-fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) {
-	use std::{io::Read as _, net::TcpListener};
+fn child_frame() -> (String, std::thread::JoinHandle<()>) {
+	use std::{
+		io::{BufRead as _, BufReader},
+		net::TcpListener,
+	};
 
 	let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
 	let url = format!("http://{}/child", listener.local_addr().unwrap());
 	let server = Builder::new("child-frame", Qos::User).spawn(move || {
 		let (mut stream, _) = listener.accept().unwrap();
 		stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-		let mut request = [0; 2048];
-		let n = stream.read(&mut request).unwrap();
-		assert!(request[..n].starts_with(b"GET /child "));
+		let mut request = BufReader::new(&stream).lines();
+		assert!(request.next().unwrap().unwrap().starts_with("GET /child "));
+		for line in request {
+			if line.unwrap().is_empty() { break; }
+		}
 		stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
-			<input type=file multiple><script>window.first = window.installed; webkit.messageHandlers.stencilFrame.postMessage('child')</script>").unwrap();
+			<input type=file multiple><script>window.first = window.installed; window.webkit?.messageHandlers.stencilFrame.postMessage('child')</script>").unwrap();
 	}).unwrap();
+	(url, server)
+}
+
+fn click_upload(profile: &mut Profile<'_>) {
+	let session = &profile.tabs[&2].drive.children[0].target.session;
+	profile
+		.client
+		.as_mut()
+		.unwrap()
+		.post(
+			Some(session),
+			"Runtime.evaluate",
+			json!({"expression":"document.querySelector('input').click()", "userGesture":true}),
+		)
+		.unwrap();
+}
+
+/// A regular page has never received a `WebCall`. Use CDP only as a test
+/// controller to click the input and read the selection, not to arm it.
+fn undriven_upload(profile: &mut Profile<'_>, events: &flume::Receiver<Event>, dir: &Path) {
+	let (url, server) = child_frame();
+	let file = dir.join("iframe.html");
+	std::fs::write(&file, format!("<iframe src='{url}'></iframe>")).unwrap();
+	profile
+		.command((2, Command::Load(url::Url::from_file_path(&file).unwrap().into())))
+		.unwrap();
+	until(profile, events, |e| matches!(e, Event::Progress(1.0)));
+	server.join().unwrap();
+	click_upload(profile);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	loop {
+		let describing = profile.tabs[&2].chooser.as_ref().map(|c| c.request);
+		let (id, _) = pump(profile, deadline, std::panic::Location::caller());
+		if id.is_some() && id == describing {
+			break;
+		}
+	}
+	let chooser = profile.tabs[&2]
+		.chooser
+		.as_ref()
+		.expect("native picker requested");
+	assert_eq!(chooser.session, profile.tabs[&2].drive.children[0].target.session);
+	assert!(!chooser.driven && chooser.multiple);
+	profile
+		.command((2, Command::Chosen {
+			session: chooser.session.clone(),
+			request: chooser.request,
+			paths:   vec![file],
+		}))
+		.unwrap();
+	let target = &profile.tabs[&2].drive.children[0].target;
+	let mut cdp = Session { client: profile.client.as_mut().unwrap(), target, focused: false };
+	let result = cdp
+		.send(
+			"Runtime.evaluate",
+			json!({"expression":"document.querySelector('input').files[0].name"}),
+		)
+		.unwrap();
+	assert_eq!(result["result"]["value"], "iframe.html");
+}
+
+fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) {
+	let (url, server) = child_frame();
 	let scripts = vec![WebScript {
 		source:     "window.installed = document.readyState".into(),
 		world:      WebWorld::Page,
@@ -132,26 +210,8 @@ fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) 
 	check(profile, 32, settings, "[false,false,false]");
 
 	call(profile, 33, WebCall::Dialogs(true));
-	profile.command((2, Command::Focus(true))).unwrap();
 	let choose = |profile: &mut Profile<'_>| {
-		check(
-			profile,
-			39,
-			"() => { const i = document.querySelector('input'); i.focus(); return \
-			 document.activeElement === i }",
-			"true",
-		);
-		for kind in ["rawKeyDown", "keyUp"] {
-			profile
-				.command((
-					2,
-					Command::Dispatch(
-						"Input.dispatchKeyEvent",
-						json!({"type":kind,"key":" ","code":"Space","windowsVirtualKeyCode":32}),
-					),
-				))
-				.unwrap();
-		}
+		click_upload(profile);
 		until(profile, events, |e| {
 			matches!(e, Event::Page(WebPageEvent::Chooser { multiple: true, directories: false }))
 		});
@@ -170,7 +230,23 @@ fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) 
 	profile
 		.command((2, eval(23, "() => document.querySelector('iframe').remove()")))
 		.unwrap();
-	until(profile, events, |e| matches!(e, Event::Answer { call: 23, result: Ok(_) }));
+	// Release scripts while the frame's detach is still in flight.
+	call(profile, 40, WebCall::Scripts(Vec::new()));
+	let mut removed = false;
+	let mut closed = false;
+	let mut reset = false;
+	until(profile, events, |e| {
+		match e {
+			Event::Answer { call: 23, result: Ok(_) } => removed = true,
+			Event::Page(WebPageEvent::ChooserClosed) => closed = true,
+			Event::Answer { call: 40, result } => {
+				result.unwrap();
+				reset = true;
+			},
+			_ => {},
+		}
+		removed && closed && reset
+	});
 	call(profile, 24, named("() => window.first"));
 	until(profile, events, |e| matches!(e, Event::Answer { call: 24, result: Err(_) }));
 	call(profile, 38, WebCall::Files(None));
@@ -326,6 +402,7 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 	profile
 		.command((2, Command::Open { output: other, inspect: None, policy: None }))
 		.unwrap();
+	undriven_upload(&mut profile, &sibling, dir.path());
 	// A rejected initial getFrameTree must not poison later calls.
 	let session = std::mem::replace(
 		&mut profile

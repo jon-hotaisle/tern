@@ -381,6 +381,13 @@ struct Chooser {
 	multiple: bool,
 }
 
+/// An iframe hosted in another renderer has a separate CDP session.
+pub(super) struct Child {
+	pub target:    Target,
+	#[cfg(feature = "webview-drive")]
+	pub documents: super::drive::Documents,
+}
+
 struct Tab {
 	output:          Output,
 	inspect:         Option<u64>,
@@ -405,6 +412,8 @@ struct Tab {
 	picker_shot:     Option<u64>,
 	#[cfg(feature = "webview-drive")]
 	drive:           super::drive::Drive,
+	#[cfg(not(feature = "webview-drive"))]
+	children:        Vec<Child>,
 }
 
 impl Tab {
@@ -433,6 +442,86 @@ impl Tab {
 			picker_shot: None,
 			#[cfg(feature = "webview-drive")]
 			drive: super::drive::Drive::default(),
+			#[cfg(not(feature = "webview-drive"))]
+			children: Vec::new(),
+		}
+	}
+
+	const fn children(&mut self) -> &mut Vec<Child> {
+		#[cfg(feature = "webview-drive")]
+		return &mut self.drive.children;
+		#[cfg(not(feature = "webview-drive"))]
+		return &mut self.children;
+	}
+
+	fn owns_child(&self, session: &str) -> bool {
+		#[cfg(feature = "webview-drive")]
+		let children = &self.drive.children;
+		#[cfg(not(feature = "webview-drive"))]
+		let children = &self.children;
+		children.iter().any(|child| child.target.session == session)
+	}
+
+	/// Intercept file inputs even if this tab never receives an automation
+	/// call. Install any document-start policy before releasing the frame.
+	fn attached(&mut self, client: &mut Client, params: &Value) -> Result<(), String> {
+		let target = Target {
+			id:      params["targetInfo"]["targetId"]
+				.as_str()
+				.ok_or("missing child target")?
+				.into(),
+			session: params["sessionId"]
+				.as_str()
+				.ok_or("missing child session")?
+				.into(),
+		};
+		let mut cdp = Session {
+			client,
+			target: &target,
+			#[cfg(feature = "webview-drive")]
+			focused: false,
+		};
+		let setup = (|| -> Result<_, String> {
+			cdp.send("Page.enable", json!({}))?;
+			cdp.send("Page.setInterceptFileChooserDialog", json!({"enabled":true}))?;
+			cdp.send("Runtime.enable", json!({}))?;
+			cdp.watch_frames()?;
+			cdp.client.set_agent(&target.session, None)?;
+			#[cfg(feature = "webview-drive")]
+			return self.drive.prepare_child(&mut cdp);
+			#[cfg(not(feature = "webview-drive"))]
+			Ok(())
+		})();
+		if params["waitingForDebugger"] == true {
+			cdp.post("Runtime.runIfWaitingForDebugger", json!({}))?;
+		}
+		#[cfg(feature = "webview-drive")]
+		let documents = setup?;
+		#[cfg(not(feature = "webview-drive"))]
+		setup?;
+		self.children().push(Child {
+			target,
+			#[cfg(feature = "webview-drive")]
+			documents,
+		});
+		Ok(())
+	}
+
+	fn retired(&mut self, id: Option<&str>, session: Option<&str>) {
+		#[cfg(feature = "webview-drive")]
+		let held = self.drive.has_chooser();
+		self.children().retain(|c| !c.target.matches(id, session));
+		#[cfg(feature = "webview-drive")]
+		if held && !self.drive.has_chooser() {
+			self
+				.output
+				.report(Event::Page(crate::WebPageEvent::ChooserClosed));
+		}
+		if let Some(c) = &self.chooser
+			&& self.target.as_ref().is_none_or(|t| t.session != c.session)
+			&& !self.owns_child(&c.session)
+		{
+			self.chooser = None;
 		}
 	}
 
@@ -449,6 +538,8 @@ impl Tab {
 	fn detach(&mut self) {
 		self.clear_document();
 		self.target = None;
+		#[cfg(not(feature = "webview-drive"))]
+		self.children.clear();
 		self.stream = Stream::Off;
 		self.navigation = None;
 		self.frames = Arc::default();
@@ -460,6 +551,11 @@ impl Tab {
 		self.failed = false;
 		#[cfg(feature = "webview-drive")]
 		{
+			if self.drive.has_chooser() {
+				self
+					.output
+					.report(Event::Page(crate::WebPageEvent::ChooserClosed));
+			}
 			self.drive.detach();
 			for pending in self.pending.drain(..) {
 				self.output.report(Event::Answer {
@@ -490,6 +586,9 @@ impl Tab {
 		}
 		if self.focused {
 			cdp.post("Emulation.setFocusEmulationEnabled", json!({"enabled":true}))?;
+		}
+		if self.inspect.is_none() {
+			cdp.watch_frames()?;
 		}
 		#[cfg(feature = "webview-drive")]
 		self.drive.restore(&mut cdp)?;
@@ -693,10 +792,6 @@ impl Tab {
 			#[cfg(feature = "webview-drive")]
 			focused: self.focused,
 		};
-		#[cfg(feature = "webview-drive")]
-		if let Some(page) = self.drive.event(method, p) {
-			self.output.report(Event::Page(page));
-		}
 		match method {
 			"Page.screencastFrame" => {
 				if let Some(data) = cdp.frame(p, self.layout, &mut self.stream)?
@@ -1087,18 +1182,8 @@ impl Profile<'_> {
 		};
 		if let Some((id, session)) = retired {
 			client.retired(id, session);
-			#[cfg(feature = "webview-drive")]
 			for tab in self.tabs.values_mut() {
-				tab.drive.retired(id, session);
-				if let Some(c) = &tab.chooser
-					&& tab
-						.target
-						.as_ref()
-						.is_none_or(|target| target.session != c.session)
-					&& !tab.drive.owns(&c.session)
-				{
-					tab.chooser = None;
-				}
+				tab.retired(id, session);
 			}
 			if let Some(tab) = self.tabs.values_mut().find(|tab| {
 				tab.target
@@ -1118,28 +1203,38 @@ impl Profile<'_> {
 		}
 		if let Some(session) = session {
 			let main = |tab: &Tab| tab.target.as_ref().is_some_and(|v| v.session == session);
-			#[cfg(feature = "webview-drive")]
+			let Some(tab) = self
+				.tabs
+				.values_mut()
+				.find(|t| main(t) || t.owns_child(session))
+			else {
+				return Ok(());
+			};
 			if method == "Target.attachedToTarget" {
-				if let Some(tab) = self
-					.tabs
-					.values_mut()
-					.find(|t| main(t) || t.drive.owns(session))
-				{
-					tab.drive.attached(client, &params)?;
-				}
-				return Ok(());
+				return tab.attached(client, &params);
 			}
-			if let Some(tab) = self.tabs.values_mut().find(|t| main(t)) {
-				tab.chooser_event(client, session, method, &params)?;
-				tab.event(client, method, &mut params)?;
-				return Ok(());
-			}
+			tab.chooser_event(client, session, method, &params)?;
 			#[cfg(feature = "webview-drive")]
-			if let Some(tab) = self.tabs.values_mut().find(|t| t.drive.owns(session)) {
-				tab.chooser_event(client, session, method, &params)?;
-				if let Some(page) = tab.drive.child_event(session, method, &params) {
+			{
+				let held = matches!(
+					method,
+					"Page.frameDetached" | "Page.frameNavigated" | "Runtime.executionContextsCleared"
+				) && tab.drive.has_chooser();
+				let event = if main(tab) {
+					tab.drive.event(method, &params)
+				} else {
+					tab.drive.child_event(session, method, &params)
+				};
+				if held && !tab.drive.has_chooser() {
+					tab.output
+						.report(Event::Page(crate::WebPageEvent::ChooserClosed));
+				}
+				if let Some(page) = event {
 					tab.output.report(Event::Page(page));
 				}
+			}
+			if main(tab) {
+				tab.event(client, method, &mut params)?;
 			}
 		} else {
 			let info = &params["targetInfo"];

@@ -341,6 +341,19 @@ impl Session<'_> {
 		self.client.post(Some(&self.target.session), method, params)
 	}
 
+	/// Cross-site iframes have their own renderer, even on undriven pages.
+	/// This setting isn't inherited by nested frames.
+	pub fn watch_frames(&mut self) -> Result<(), String> {
+		self.send(
+			"Target.setAutoAttach",
+			json!({
+				"autoAttach":true, "waitForDebuggerOnStart":true, "flatten":true,
+				"filter":[{"type":"iframe"}]
+			}),
+		)?;
+		Ok(())
+	}
+
 	pub fn size(&mut self, (w, h, scale): (u32, u32, f64)) -> Result<(), String> {
 		self.post(
 			"Emulation.setDeviceMetricsOverride",

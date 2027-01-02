@@ -7,10 +7,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use super::{
-	Session,
-	protocol::{Client, Target},
-};
+use super::{Session, worker::Child};
 use crate::{
 	DialogKind, ImageEncoding, Modifiers, PointerAction, Rect, WebAnswer, WebCall, WebCookie,
 	WebEdit, WebInput, WebPageEvent, WebScript, WebWorld,
@@ -69,20 +66,13 @@ pub(super) struct Drive {
 	/// Whether the worker should leave JavaScript dialogs for the app to answer.
 	pub(super) dialogs: bool,
 
-	buttons:  u32,
-	page:     Documents,
-	children: Vec<Child>,
-}
-
-/// Site isolation gives cross-site iframes their own renderer. Context ids,
-/// script registrations and frame names belong to a CDP session.
-struct Child {
-	target:    Target,
-	documents: Documents,
+	buttons:             u32,
+	page:                Documents,
+	pub(super) children: Vec<Child>,
 }
 
 #[derive(Default)]
-struct Documents {
+pub(super) struct Documents {
 	subframe:   bool,
 	setup:      Setup,
 	main:       String,
@@ -367,8 +357,10 @@ impl Drive {
 	}
 
 	fn start(&mut self, cdp: &mut Session<'_>) -> Result<(), String> {
-		self.page.start(cdp, &self.settings)?;
-		self.driven = true;
+		if !self.driven || self.page.setup != Setup::Ready {
+			self.for_each_session(cdp, |session, docs, settings| docs.start(session, settings))?;
+			self.driven = true;
+		}
 		Ok(())
 	}
 
@@ -378,12 +370,25 @@ impl Drive {
 		mut apply: impl FnMut(&mut Session<'_>, &mut Documents, &Settings) -> Result<(), String>,
 	) -> Result<(), String> {
 		apply(cdp, &mut self.page, &self.settings)?;
+		// A renderer may vanish while a previous command is in flight.
+		// Its queued detach will remove the child and any held chooser.
+		// Don't let that renderer veto a reset for the other documents.
+		let mut failed = None;
 		for child in &mut self.children {
 			let mut sub =
 				Session { client: cdp.client, target: &child.target, focused: cdp.focused };
-			apply(&mut sub, &mut child.documents, &self.settings)?;
+			if let Err(why) = apply(&mut sub, &mut child.documents, &self.settings)
+				&& !why.ends_with(": Session with given id not found.")
+				&& !sub.client.pending.iter().any(|event| {
+					(event["method"] == "Target.detachedFromTarget"
+						&& event["params"]["sessionId"] == child.target.session)
+						|| (event["method"] == "Inspector.detached"
+							&& event["sessionId"] == child.target.session)
+				}) {
+				failed.get_or_insert(why);
+			}
 		}
-		Ok(())
+		failed.map_or(Ok(()), Err)
 	}
 
 	fn clear_chooser(&mut self) {
@@ -423,17 +428,12 @@ impl Drive {
 		self.page.event(method, params)
 	}
 
-	pub(super) fn retired(&mut self, id: Option<&str>, session: Option<&str>) {
-		self
-			.children
-			.retain(|child| !child.target.matches(id, session));
-	}
-
-	pub(super) fn owns(&self, session: &str) -> bool {
-		self
-			.children
-			.iter()
-			.any(|child| child.target.session == session)
+	pub(super) fn has_chooser(&self) -> bool {
+		self.page.chooser.is_some()
+			|| self
+				.children
+				.iter()
+				.any(|child| child.documents.chooser.is_some())
 	}
 
 	pub(super) fn child_event(
@@ -449,35 +449,12 @@ impl Drive {
 		child.documents.event(method, params)
 	}
 
-	/// Install document-start scripts before the new renderer runs. Even a
-	/// failed setup must release the paused target so its parent can load.
-	pub(super) fn attached(&mut self, client: &mut Client, params: &Value) -> Result<(), String> {
-		let session = params["sessionId"]
-			.as_str()
-			.ok_or("missing child session")?;
-		let mut child = Child {
-			target:    Target {
-				id:      params["targetInfo"]["targetId"]
-					.as_str()
-					.ok_or("missing child target")?
-					.into(),
-				session: session.into(),
-			},
-			documents: Documents { subframe: true, ..Documents::default() },
-		};
-		let mut cdp = Session { client, target: &child.target, focused: false };
-		let setup = (|| {
-			cdp.send("Page.enable", json!({}))?;
-			cdp.send("Runtime.enable", json!({}))?;
-			cdp.send("Page.setInterceptFileChooserDialog", json!({"enabled":true}))?;
-			child.documents.start(&mut cdp, &self.settings)
-		})();
-		if params["waitingForDebugger"] == true {
-			cdp.post("Runtime.runIfWaitingForDebugger", json!({}))?;
+	pub(super) fn prepare_child(&self, cdp: &mut Session<'_>) -> Result<Documents, String> {
+		let mut docs = Documents { subframe: true, ..Documents::default() };
+		if self.driven {
+			docs.start(cdp, &self.settings)?;
 		}
-		setup?;
-		self.children.push(child);
-		Ok(())
+		Ok(docs)
 	}
 }
 
@@ -525,14 +502,6 @@ impl Documents {
 			set_insecure(cdp, true)?;
 		}
 		set_scripts(cdp, &mut self.script_ids, &settings.scripts)?;
-		// This is per-session, not recursive. A child can host yet another site.
-		cdp.send(
-			"Target.setAutoAttach",
-			json!({
-				"autoAttach":true, "waitForDebuggerOnStart":true, "flatten":true,
-				"filter":[{"type":"iframe"}]
-			}),
-		)?;
 		self.setup = Setup::Ready;
 		Ok(())
 	}
