@@ -1302,6 +1302,9 @@ impl Session {
 				.view_modes
 				.insert(key, choice.mode.name().to_owned());
 			self.save_settings();
+		} else if !self.ephemeral {
+			// A newer click still supersedes pending reads in peer windows.
+			self.saves_seen = crate::settings::publish(self);
 		}
 	}
 

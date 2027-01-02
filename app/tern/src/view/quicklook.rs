@@ -137,6 +137,7 @@ impl Target {
 struct Pop {
 	/// Which peek (see [`QuickLook::seq`]).
 	n:         u64,
+	load_id:   u64,
 	/// `.pop.tn-ql`.
 	root:      NodeId,
 	/// Registration of an interactive card in the overlay stack.
@@ -543,6 +544,7 @@ pub fn open(app: &mut Tern, owner: u64, target: &OpenTarget, at: Rect) -> bool {
 		changed: None,
 		succeeded: None,
 		choice: None,
+		load_id: 0,
 		ready: None,
 		reading: None,
 		copy: None,
@@ -625,7 +627,6 @@ fn mount_view(app: &mut Tern, body: NodeId, kind: Kind, mode: Mode) -> Preview {
 							// the other viewer. Do not render a truncated mesh.
 							let (n, file) = (pop.n, file.clone());
 							preview.doc.borrow_mut().take();
-							pop.ready = None;
 							handle.with_view(&mut app.ui, |ui, view| view.set_mode(ui, None, mode));
 							load(app, n, &file);
 							return;
@@ -860,6 +861,7 @@ fn show_row(
 		changed: None,
 		succeeded: None,
 		choice: None,
+		load_id: 0,
 		ready: None,
 		reading: None,
 		copy: None,
@@ -1048,6 +1050,15 @@ fn place(app: &mut Tern, pop: NodeId, at: Rect, page: bool) {
 /// Reads the peek's file: the window's own text when it has the file open,
 /// else its bytes through the host's hub.
 fn load(app: &mut Tern, n: u64, file: &FileRef) {
+	// Switching model views can supersede a read without closing the peek.
+	let Some(pop) = app.quicklook.pop.as_mut().filter(|p| p.n == n) else {
+		return;
+	};
+	pop.load_id += 1;
+	pop.ready = None;
+	pop.reading = None;
+	let load_id = pop.load_id;
+	let current = move |p: &Pop| p.n == n && p.load_id == load_id;
 	let _span = tracing::debug_span!("quicklook_load", path = %file.path.display()).entered();
 	if let Some(summary) = crate::view::git::changes::files::submodule_preview(app, file) {
 		if let Some(row) = app.quicklook.pop.as_mut().and_then(|p| p.row.as_mut()) {
@@ -1081,7 +1092,7 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 		file,
 		mode,
 		move |app, kind, size| {
-			if !app.quicklook.pop.as_ref().is_some_and(|p| p.n == n) {
+			if !app.quicklook.pop.as_ref().is_some_and(current) {
 				return false;
 			}
 			set_kind(app, kind);
@@ -1091,7 +1102,7 @@ fn load(app: &mut Tern, n: u64, file: &FileRef) {
 				&& file::hold_peek(app, Some(&target)))
 		},
 		move |app, result| {
-			if app.quicklook.pop.as_ref().is_some_and(|p| p.n == n) {
+			if app.quicklook.pop.as_ref().is_some_and(current) {
 				if let Some(row) = app.quicklook.pop.as_mut().and_then(|p| p.row.as_mut()) {
 					(row.text, row.git) = (true, true);
 				}
