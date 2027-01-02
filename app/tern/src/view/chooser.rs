@@ -51,9 +51,6 @@ pub struct Entry {
 	/// What else the filter matches: its command's label and keywords, or
 	/// its plugin's name.
 	pub words:  String,
-	/// Its name with any command keys or plugin. Don't repeat a bare label on
-	/// hover.
-	pub title:  String,
 	/// Its icon.
 	pub icon:   AnyIcon,
 	/// What it opens.
@@ -63,12 +60,6 @@ pub struct Entry {
 impl Entry {
 	/// A built-in block opened by `command`, named `name`.
 	fn command(name: &str, command: Command) -> Self {
-		let keys = command.shortcut();
-		let title = if keys.is_empty() {
-			name.to_owned()
-		} else {
-			format!("{name}  {keys}")
-		};
 		let words = std::iter::once(command.label().into_owned())
 			.chain(command.aliases())
 			.collect::<Vec<_>>()
@@ -76,7 +67,6 @@ impl Entry {
 		Self {
 			name: name.to_owned(),
 			words,
-			title,
 			icon: command.icon().any(),
 			choice: Choice::Block(addstrip::Block::Command(command)),
 		}
@@ -115,14 +105,12 @@ fn entries(app: &Tern) -> Vec<Entry> {
 	out.push(Entry {
 		name:   "omp".into(),
 		words:  String::new(),
-		title:  "omp".into(),
 		icon:   Icon::AppOmp.any(),
 		choice: Choice::Block(addstrip::Block::Omp),
 	});
 	out.extend(app.session.block_offers().map(|offer| Entry {
 		name:   offer.title.to_owned(),
 		words:  offer.plugin.to_owned(),
-		title:  format!("{} · {}", offer.title, offer.plugin),
 		icon:   offer.icon,
 		choice: Choice::Plugin(offer.kind),
 	}));
@@ -283,7 +271,7 @@ impl RetainedComponent for ChooserPane {
 								type="button" role="option"
 								aria-selected={if selected == Some(i) { "true" } else { "false" }}
 								aria-keyshortcuts={number.filter(|_| active && !phone)}
-								tabindex="-1" title={(entry.title != entry.name).then_some(entry.title.as_str())}
+								tabindex="-1"
 								on:click={ChooserAction::Choose(i)}>
 								<span class="ch-icon" aria-hidden="true"><AnyIcon props={entry.icon}/></span>
 								<span class="ch-name">{entry.name.as_str()}</span>
@@ -598,7 +586,6 @@ mod tests {
 		entries.push(Entry {
 			name:   "Compose".into(),
 			words:  "Mail".into(),
-			title:  "Compose · Mail".into(),
 			icon:   Icon::Puzzle.any(),
 			choice: Choice::Plugin("mail.compose".into()),
 		});
