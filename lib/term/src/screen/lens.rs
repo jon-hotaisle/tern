@@ -678,7 +678,7 @@ impl Screen {
 			if let Some(layout) = surface.layout.get_mut() {
 				layout.initial = size;
 			}
-			self.lens_apply(key, &[json!(["set", "b", {"cols": size.0, "rows": size.1}])]);
+			self.lens_apply(key, vec![json!(["set", "b", {"cols": size.0, "rows": size.1}])]);
 		} else {
 			let change = (cap.len, size.0, size.1);
 			if let Some(layout) = surface.layout.get_mut() {
