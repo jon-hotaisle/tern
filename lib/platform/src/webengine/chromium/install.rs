@@ -45,26 +45,77 @@ const RELEASE: Release = Release {
 	tree:     b"46bd3b65ce585057ecb7ea5260416293224e6a08d139188af6ef9b122d1d8af4",
 };
 
-/// The verified browser executable. Blocks the calling worker, never the UI.
-/// Keep successful verification for this process, not a failed attempt or a
-/// path since evicted by the system.
-pub(super) fn ensure() -> Result<PathBuf, String> {
-	// A shared lease protects the browser and its helpers while this process
-	// can still launch a profile, including between verification and spawn.
-	static READY: Mutex<Option<(PathBuf, File)>> = Mutex::new(None);
-	let mut ready = READY.lock();
-	if let Some((path, _)) = ready.as_ref()
-		&& path.symlink_metadata().is_ok_and(|meta| meta.is_file())
-	{
-		return Ok(path.clone());
+/// All profiles share a download, including its failure. The file holds a
+/// lease on a verified version while this process can still launch it.
+#[derive(Default)]
+struct Installation {
+	result: Option<Result<(PathBuf, File), String>>,
+}
+
+impl Installation {
+	fn ensure(
+		&mut self,
+		install: impl FnOnce() -> io::Result<(PathBuf, File)>,
+	) -> Result<PathBuf, String> {
+		if let Some(Ok((path, _))) = &self.result
+			&& !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+		{
+			self.result = None;
+		}
+		match self
+			.result
+			.get_or_insert_with(|| install().map_err(|e| format!("Chrome for Testing {VERSION}: {e}")))
+		{
+			Ok((path, _)) => Ok(path.clone()),
+			Err(why) => Err(why.clone()),
+		}
 	}
-	*ready = None;
-	super::setup(Some(WebSetup::PreparingChromium));
-	let result = install();
-	super::setup(None);
-	let (path, lease) = result.map_err(|e| format!("Chrome for Testing {VERSION}: {e}"))?;
-	*ready = Some((path.clone(), lease));
-	Ok(path)
+
+	fn retry(&mut self) {
+		if matches!(self.result, Some(Err(_))) {
+			self.result = None;
+		}
+	}
+}
+
+static READY: Mutex<Installation> = Mutex::new(Installation { result: None });
+
+/// Blocks the calling worker, never the UI.
+pub(super) fn ensure() -> Result<PathBuf, String> {
+	READY.lock().ensure(|| {
+		super::setup(Some(WebSetup::PreparingChromium));
+		let result = install();
+		super::setup(None);
+		result
+	})
+}
+
+/// An explicit reload can retry a failed download. If another worker is
+/// already retrying, join it rather than invalidating its result.
+pub(super) fn retry() {
+	if let Some(mut ready) = READY.try_lock() {
+		ready.retry();
+	}
+}
+
+#[test]
+fn waiting_tabs_share_a_failed_download_until_the_user_retries() {
+	let mut ready = Installation::default();
+	let fail = || Err(io::Error::other("incomplete archive"));
+	let error = ready.ensure(fail).unwrap_err();
+	assert!(error.contains("incomplete archive"));
+	assert_eq!(ready.ensure(|| panic!("second download")).unwrap_err(), error);
+	ready.retry();
+	let file = tempfile::NamedTempFile::new().unwrap();
+	let path = file.path();
+	assert_eq!(
+		ready
+			.ensure(|| Ok((path.to_owned(), file.reopen()?)))
+			.unwrap(),
+		path
+	);
+	ready.retry();
+	assert_eq!(ready.ensure(|| panic!("verified installation")).unwrap(), path);
 }
 
 fn install() -> io::Result<(PathBuf, File)> {

@@ -353,11 +353,15 @@ fn inspect_beside(app: &mut Tern, id: u64, inspector: &WebInspector) {
 fn predict(app: &mut Tern, id: u64, text: &str) {
 	let wake = app.service_wake(Capability::Predictions);
 	// Address suggestions originate here, not on the pane's remote host.
-	let needs = web(app, id)
-		.and_then(|web| web.page(&app.ui))
-		.and_then(|page| app.ui.web_slot(page))
-		.map_or(WebNeeds::Basic, |slot| slot.needs);
-	let proxy = local_proxy(&app.session, needs).cloned();
+	#[cfg(target_os = "macos")]
+	let proxy = app
+		.session
+		.settings
+		.browser_proxy
+		.as_ref()
+		.map(|p| p.web().clone());
+	#[cfg(not(target_os = "macos"))]
+	let proxy = local_proxy(&app.session, WebNeeds::Basic).cloned();
 	if app.predictions.worker.is_none() {
 		app.predictions.worker = start_predicting();
 	}
@@ -556,6 +560,24 @@ fn engine(settings: &crate::settings::Settings, profile: &WebProfile) -> WebNeed
 	}
 }
 
+/// ABHost has no proxy API. Chromium cannot authenticate to the local
+/// forwarding proxy that carries a remote host's traffic. Select a capable
+/// engine before pinning a driven page, never discard a route.
+#[cfg(target_os = "macos")]
+fn routed_engine(needs: WebNeeds, remote: bool, local_proxy: bool) -> WebNeeds {
+	if (remote && needs == WebNeeds::Chromium)
+		|| ((remote || local_proxy) && !needs.supports_proxy())
+	{
+		if WebNeeds::WebKit.supports_proxy() {
+			return WebNeeds::WebKit;
+		}
+		if WebNeeds::Basic.supports_proxy() {
+			return WebNeeds::Basic;
+		}
+	}
+	needs
+}
+
 /// Brings browser block `id`'s pages to its tabs. They follow the session
 /// out of sight too: a page pointed elsewhere in a tab not shown, or a PiP
 /// not placed, still loads.
@@ -573,15 +595,21 @@ fn sync_page(app: &mut Tern, id: u64) {
 	// Its host's files and `localhost` load from there.
 	#[cfg(native)]
 	let served = super::file::served::addresses(session, id);
+	// Its pages load from its host, named in its toolbar.
+	#[cfg(not(target_os = "macos"))]
+	let route = route(session, id, needs);
 	#[cfg(target_os = "macos")]
-	let needs = app
-		.automation
-		.engine(id)
-		.unwrap_or_else(|| engine(&session.settings, &tabs.shown().profile));
+	let route = session.page_route(id);
+	#[cfg(target_os = "macos")]
+	let needs = app.automation.engine(id).unwrap_or_else(|| {
+		routed_engine(
+			engine(&session.settings, &tabs.shown().profile),
+			route.is_some(),
+			session.settings.browser_proxy.is_some(),
+		)
+	});
 	#[cfg(target_os = "macos")]
 	ui.toggle_class(web.toolbar(), "bw-chromium", needs == WebNeeds::Chromium);
-	// Its pages load from its host, named in its toolbar.
-	let route = route(session, id, needs);
 	sync_source(ui, web, id, session.page_file(id).is_some());
 	web.with(ui, |ui, view| {
 		#[cfg(target_os = "macos")]
@@ -595,13 +623,17 @@ fn sync_page(app: &mut Tern, id: u64) {
 		view.show_route(ui, route.as_ref().map(|(via, proxy)| (via.as_str(), proxy)));
 		#[cfg(native)]
 		{
-			// A document default cannot carry a proxy when the automatic engine
-			// is ABHost. Explicit engines still take the configured local proxy.
+			// Where the document default cannot take a proxy, keep the
+			// configured route on the slot even if a pinned engine must refuse it.
 			#[cfg(target_os = "macos")]
 			let local = if stencil_platform::webview_proxies() {
 				None
 			} else {
-				local_proxy(session, needs)
+				session
+					.settings
+					.browser_proxy
+					.as_ref()
+					.map(crate::settings::BrowserProxy::web)
 			};
 			for (_, page) in view.pages() {
 				#[cfg(target_os = "macos")]
@@ -1711,12 +1743,41 @@ mod tests {
 		let id = app.session.new_browser("https://example.com/", Where::Tab);
 		app.render();
 		assert_eq!(proxy(&app, id).as_ref(), Some(typed.web()));
+		let page = web(&app, id).unwrap().page(&app.ui).unwrap();
+		let check = |app: &Tern| {
+			assert_eq!(proxy(app, id).as_ref(), Some(typed.web()));
+			let needs = app.ui.web_slot(page).unwrap().needs;
+			if WebNeeds::WebKit.supports_proxy() || stencil_platform::webview_proxies() {
+				assert!(needs.supports_proxy());
+			}
+			assert_ne!(needs, WebNeeds::Chromium);
+		};
 		app.session.settings.browser_engine = crate::settings::BrowserEngine::Automatic;
 		app.render();
-		assert_eq!(
-			proxy(&app, id).as_ref(),
-			stencil_platform::webview_proxies().then(|| typed.web())
-		);
+		check(&app);
+		app.session.settings.browser_engine = crate::settings::BrowserEngine::Chromium;
+		app.session
+			.settings
+			.browser_profile_engines
+			.insert("Work".into(), crate::settings::BrowserEngine::Automatic);
+		super::super::webdata::new_profile(&mut app, id, "Work");
+		check(&app);
+		app.session.settings.browser_proxy = None;
+		app.render();
+		assert_eq!(app.ui.web_slot(page).unwrap().needs, WebNeeds::Basic);
+		assert_eq!(proxy(&app, id), None);
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_forwarded_page_uses_an_engine_that_can_authenticate_to_its_host() {
+		if WebNeeds::WebKit.supports_proxy() || stencil_platform::webview_proxies() {
+			for needs in [WebNeeds::Basic, WebNeeds::Chromium, WebNeeds::WebKit] {
+				let routed = routed_engine(needs, true, false);
+				assert!(routed.supports_proxy());
+				assert_ne!(routed, WebNeeds::Chromium);
+			}
+		}
 	}
 
 	#[test]

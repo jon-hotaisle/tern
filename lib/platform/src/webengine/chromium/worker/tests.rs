@@ -194,10 +194,6 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 	profile
 		.command((2, Command::Open { output: other, inspect: None, policy: None }))
 		.unwrap();
-	profile
-		.command((2, Command::Load(url.to_string())))
-		.unwrap();
-	until(&mut profile, &sibling, |e| matches!(e,Event::Progress(p) if p==1.0));
 	// A rejected initial getFrameTree must not poison later calls.
 	let session = std::mem::replace(
 		&mut profile
@@ -220,8 +216,37 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 		.as_mut()
 		.unwrap()
 		.session = session;
-	profile.command((2, eval(13, "() => 1"))).unwrap();
-	until(&mut profile, &sibling, |e| matches!(e, Event::Answer { call: 13, result: Ok(_) }));
+	// A recreated view receives the calls queued by Opened before its
+	// initial load. The first document must see both overrides.
+	profile
+		.command((2, Command::Call(17, WebCall::Agent(Some("Reopened".into())))))
+		.unwrap();
+	profile
+		.command((
+			2,
+			Command::Call(
+				18,
+				WebCall::Scripts(vec![WebScript {
+					source:     "window.initial = [navigator.userAgent, document.readyState];".into(),
+					world:      WebWorld::Page,
+					all_frames: false,
+					at_end:     false,
+				}]),
+			),
+		))
+		.unwrap();
+	profile
+		.command((2, Command::Load(url.to_string())))
+		.unwrap();
+	until(&mut profile, &sibling, loaded);
+	profile
+		.command((2, eval(13, "() => window.initial")))
+		.unwrap();
+	until(
+		&mut profile,
+		&sibling,
+		|e| matches!(e, Event::Answer { call: 13, result: Ok(WebAnswer::Value(Some(text))) } if text == r#"["Reopened","loading"]"#),
+	);
 	send(&mut profile, eval(4, "() => confirm('continue?') && window.installed"));
 	until(&mut profile, &events, |e| matches!(e, Event::Page(WebPageEvent::Dialog { .. })));
 	// A paused renderer cannot answer a caret query. Its sibling must

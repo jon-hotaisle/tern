@@ -478,7 +478,17 @@ impl Views {
 					let store = convert::host_web_store(&slot.profile);
 					let through = doc.web_proxy(node);
 					let proxy = through.map(convert::host_web_proxy);
-					let id = host.create_webview(&slot.load_url(), rect, store, proxy, slot.needs);
+					// The extension sends Chromium's initial navigation after
+					// Opened has restored document-start scripts and overrides.
+					#[cfg(target_os = "macos")]
+					let url = if slot.needs == WebNeeds::Chromium {
+						std::borrow::Cow::Borrowed("")
+					} else {
+						slot.load_url()
+					};
+					#[cfg(not(target_os = "macos"))]
+					let url = slot.load_url();
+					let id = host.create_webview(&url, rect, store, proxy, slot.needs);
 					tracing::debug!(
 						id = id.0,
 						store = store.kind(),

@@ -950,11 +950,16 @@ impl Profile<'_> {
 				Command::Load(url) => {
 					let retry = !tab.url.is_empty();
 					tab.url = url;
-					if retry {
-						return self.attach(id);
+					if !retry {
+						return Ok(());
 					}
+					install::retry();
+					return self.attach(id);
 				},
-				Command::Navigate(WebNav::Reload) => return self.attach(id),
+				Command::Navigate(WebNav::Reload) => {
+					install::retry();
+					return self.attach(id);
+				},
 				Command::Size(w, h, s) => tab.layout = (w, h, s),
 				Command::Visible(on) => tab.visible = on,
 				Command::Mute(on) => tab.muted = on,
