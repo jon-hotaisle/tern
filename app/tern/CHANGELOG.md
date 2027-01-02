@@ -13,6 +13,13 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### Tabs
+
+- The left sidebar button hides and reopens Files; clicking the selected Files, Changes or Branches & Tags view keeps it open
+- Split, Find, command palette, Settings and Inbox buttons are evenly spaced in the tab bar
+
 ## 1.1.0
 
 ### Added
@@ -140,11 +147,6 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - GitHub blocks use `gh` from WSL when it is not installed on Windows
-
-#### Tabs
-
-- The left sidebar button hides and reopens Files; clicking the selected Files, Changes or Branches & Tags view keeps it open
-- Split, Find, command palette, Settings and Inbox buttons are evenly spaced in the tab bar
 
 ### Fixed
 

@@ -280,6 +280,14 @@
 		   shifts every remaining plate equally without changing any distance. */
 		--hp-gap: var(--tb-gap);
 		--hp-d: calc(var(--tb-btn) + var(--hp-gap));
+		.tb-in {
+			--hp-right: var(--hp-d);
+			--hp-down: calc(2 * var(--hp-d));
+			--hp-find: calc(3 * var(--hp-d));
+			--hp-cmdk: calc(4 * var(--hp-d));
+			--hp-prefs: calc(5 * var(--hp-d));
+			--hp-bell: calc(6 * var(--hp-d));
+		}
 		.tb-tools > .icon-btn {
 			&.tb-split {
 				--hp-x: var(--hp-right);
@@ -287,43 +295,43 @@
 			&.tb-split-down {
 				--hp-x: var(--hp-down);
 			}
-			&:nth-child(4) {
-				--hp-x: calc(3 * var(--hp-d));
+			&.tb-find {
+				--hp-x: var(--hp-find);
 			}
-			&:nth-child(5) {
-				--hp-x: calc(4 * var(--hp-d));
+			&.tb-cmdk {
+				--hp-x: var(--hp-cmdk);
 			}
-			&:nth-child(6) {
-				--hp-x: calc(5 * var(--hp-d));
+			&.tb-prefs {
+				--hp-x: var(--hp-prefs);
 			}
 		}
 		.tb-in > .tn-ib-badge {
-			--hp-x: calc(6 * var(--hp-d));
+			--hp-x: var(--hp-bell);
 		}
 		.tb-in:has(> .tb-tools > .icon-btn:hover) {
 			--hp-out: 0s;
 			--hp-to: 0px;
-			&:has(> .tb-tools > .tn-insp-t:hover) {
-				--hp-to: var(--hp-d);
-			}
 			&:has(> .tb-tools > .tb-split:hover) {
 				--hp-to: var(--hp-right);
 			}
-			&:has(> .tb-tools > .icon-btn:nth-child(4):hover) {
-				--hp-to: calc(3 * var(--hp-d));
+			&:has(> .tb-tools > .tb-split-down:hover) {
+				--hp-to: var(--hp-down);
 			}
-			&:has(> .tb-tools > .icon-btn:nth-child(5):hover) {
-				--hp-to: calc(4 * var(--hp-d));
+			&:has(> .tb-tools > .tb-find:hover) {
+				--hp-to: var(--hp-find);
 			}
-			&:has(> .tb-tools > .icon-btn:nth-child(6):hover) {
-				--hp-to: calc(5 * var(--hp-d));
+			&:has(> .tb-tools > .tb-cmdk:hover) {
+				--hp-to: var(--hp-cmdk);
+			}
+			&:has(> .tb-tools > .tb-prefs:hover) {
+				--hp-to: var(--hp-prefs);
 			}
 		}
 		html:is(.lay-tiles, .lay-float):not(.tn-update, .tn-cloud)
 			&
 			.tb-in:has(> .tn-ib-badge:hover) {
 			--hp-out: 0s;
-			--hp-to: calc(6 * var(--hp-d));
+			--hp-to: var(--hp-bell);
 		}
 	}
 	/* a pane header's buttons (stage.css), 24px and 8px apart: float, zoom and
