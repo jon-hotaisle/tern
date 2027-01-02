@@ -321,6 +321,8 @@ async function verifyLinkPreview(port: number) {
             head { display:block }
             head::before { content:"Page title" }
             *::after { position:relative; pointer-events:auto }
+            .reserved::after { content:none }
+            html:has(.notification)::after { content:"New message" }
             .full::before, .full::after, .full body::before, .full body::after { content:"Page decoration" }
             a { position:fixed; left:20px; top:20px; width:160px; height:40px }
          </style></head><body onload="fetch('/ready')"><a href="next"><span>Next</span></a>`,
@@ -328,7 +330,7 @@ async function verifyLinkPreview(port: number) {
       },
    });
    await ctl(port, `browser open ${server.url}old/`);
-   await waitFor('link fixture', async () => loaded || undefined);
+   await waitFor('link fixture', async () => loaded || undefined, firstDrawTimeout);
    const web = (call: object) => ctl<{ value: unknown }>(port, `webcall .kit-web-page:not([hidden]) ${JSON.stringify(call)}`);
    const evaluate = async (expression: string) => (await web({ op: 'eval', function: `() => (${expression})` })).value;
    const mouse = (x: number, ...actions: string[]) => web({
@@ -345,8 +347,18 @@ async function verifyLinkPreview(port: number) {
    await waitFor('stationary link destination', async () => await preview() === JSON.stringify(`${server.url}new/next`) || undefined);
    await mouse(240, 'move');
    check(await preview() === 'none', 'Preview survived pointer exit');
+   await evaluate("document.documentElement.className = 'reserved'");
    await mouse(30, 'move');
+   check(await evaluate(`getComputedStyle(document.documentElement, '::before').content`) === JSON.stringify(`${server.url}new/next`),
+      'Explicit content:none blocked the other free corners');
+   await mouse(240, 'move');
+   await evaluate("document.documentElement.className = ''");
+   await mouse(30, 'move');
+   await evaluate("document.querySelector('span').className = 'notification'");
+   await waitFor('dynamic page decoration', async () => await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'relative' || undefined);
+   check(await preview() === '"New message"', 'Preview hid a page notification');
    await evaluate("document.documentElement.className = 'full'");
+   await evaluate("document.querySelector('span').className = ''");
    check(await preview() === '"Page decoration"', 'Preview hid a new page decoration');
    await mouse(240, 'move');
    await mouse(30, 'move');

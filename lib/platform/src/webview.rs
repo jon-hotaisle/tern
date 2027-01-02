@@ -724,13 +724,20 @@ impl Default for WebViewLook {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub const LINK_PREVIEW: &str = r"(() => {
 if (window !== window.top || !document.adoptedStyleSheets) return;
-let sheet, style, active, changes, bounds, size, onRight, refresh;
+let sheet, style, active, changes, bounds, size, onRight, refresh, checkFrame;
 function hide() {
 	if (!active) return;
 	active = null;
 	changes.disconnect();
 	changes = null;
 	refresh = null;
+	if (checkFrame) {
+		cancelAnimationFrame(checkFrame);
+		checkFrame = null;
+	}
+	releaseCorner();
+}
+function releaseCorner() {
 	if (bounds) {
 		removeEventListener('scroll', align);
 		removeEventListener('resize', align);
@@ -782,13 +789,13 @@ function destination(href, base) {
 	url.username = url.password = '';
 	return JSON.stringify(url.href);
 }
-function freeCorner() {
+function* freeCorners() {
 	for (const element of [document.documentElement, document.body]) {
 		if (!element) continue;
 		for (const pseudo of ['::after', '::before']) {
 			const content = getComputedStyle(element, pseudo).content;
 			if (content === 'none' || content === 'normal') {
-				return (element === document.documentElement ? ':root' : ':root > body') + pseudo;
+				yield {element, pseudo, selector:(element === document.documentElement ? ':root' : ':root > body') + pseudo};
 			}
 		}
 	}
@@ -801,12 +808,10 @@ function hover(event) {
 	if (active && active === link) return place(event);
 	hide();
 	if (!link || !link.isConnected) return;
-	const selector = freeCorner();
-	if (!selector) return;
-	if (!sheet || sheet.cssRules[0].cssRules[0].selectorText !== selector) {
+	if (!sheet) {
 		sheet = new CSSStyleSheet();
 		// Let page content added during the hover win the cascade too.
-		sheet.replaceSync(`@layer { ${selector} {
+		sheet.replaceSync(`@layer { :root::after {
 			all:initial;position:fixed!important;bottom:0;
 			pointer-events:none!important;z-index:2147483647;box-sizing:border-box;
 			color-scheme:light dark;background:ButtonFace;color:ButtonText;
@@ -817,19 +822,12 @@ function hover(event) {
 		} }`);
 		style = sheet.cssRules[0].cssRules[0].style;
 	}
-	bounds = selector.startsWith(':root > body') && containsFixed(document.body) ? document.body :
-		containsFixed(document.documentElement) ? document.documentElement : null;
-	if (bounds) {
-		addEventListener('scroll', align);
-		addEventListener('resize', align);
-		size ??= new ResizeObserver(align);
-		size.observe(bounds);
-	}
+	active = link;
 	onRight = undefined;
 	place(event);
-	active = link;
 	// Watch disabled links too, without adopting a sheet until a URL exists.
-	let href, base;
+	let href, base, corner;
+	const ownsCorner = () => getComputedStyle(corner.element, corner.pseudo).content === style.content;
 	refresh = () => {
 		if (!link.isConnected) return hide();
 		const next = address(link);
@@ -839,32 +837,49 @@ function hover(event) {
 		const value = destination(href, base);
 		const sheets = document.adoptedStyleSheets;
 		if (value === undefined) {
-			if (sheets.includes(sheet)) document.adoptedStyleSheets = sheets.filter(s => s !== sheet);
+			corner = null;
+			releaseCorner();
 			return;
 		}
 		style.setProperty('content', value);
-		if (!sheets.includes(sheet)) document.adoptedStyleSheets = [...sheets, sheet];
-	};
-	refresh();
-	changes = new MutationObserver(records => {
-		if (records.some(r => r.type === 'attributes' && r.attributeName !== 'href' &&
-			(r.target === document.documentElement || r.target === document.body))) {
-			// Recheck without our declarations if the page changed its theme
-			// or enabled a decoration while the pointer stayed still.
-			sheet.disabled = true;
-			const free = freeCorner();
-			sheet.disabled = false;
-			if (free !== selector) return hide();
+		if (sheets.includes(sheet)) return;
+		for (const slot of freeCorners()) {
+			sheet.cssRules[0].cssRules[0].selectorText = slot.selector;
+			document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+			corner = slot;
+			// An explicit content:none can win even though the box looked free.
+			if (!ownsCorner()) {
+				document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+				continue;
+			}
+			bounds = slot.element === document.body && containsFixed(document.body) ? document.body :
+				containsFixed(document.documentElement) ? document.documentElement : null;
+			if (bounds) {
+				addEventListener('scroll', align);
+				addEventListener('resize', align);
+				size ??= new ResizeObserver(align);
+				size.observe(bounds);
+			}
+			align();
+			return;
 		}
+		hide();
+	};
+	changes = new MutationObserver(() => {
 		refresh();
+		// A descendant can activate a :has() rule on the root. Check the
+		// winning content once before paint, not for every DOM change.
+		if (active && corner && !checkFrame) checkFrame = requestAnimationFrame(() => {
+			checkFrame = null;
+			if (corner && !ownsCorner()) hide();
+		});
 	});
-	changes.observe(document.documentElement, {attributes:true});
-	if (document.body) changes.observe(document.body, {attributes:true});
 	changes.observe(link, {attributes:true});
-	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href']});
+	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href','class','style']});
 	for (let root = link.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
 		changes.observe(root, {subtree:true, childList:true});
 	}
+	refresh();
 }
 addEventListener('pointerover', hover, true);
 // A click can stay on the same link without navigating or crossing its edge.

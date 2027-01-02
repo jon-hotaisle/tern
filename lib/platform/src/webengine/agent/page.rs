@@ -872,7 +872,7 @@ impl Inner {
 		}
 		match event {
 			WebViewEvent::Url(url) if !url.is_empty() => {
-				if crate::webview_policy().link_preview {
+				if crate::webview_policy().link_preview && !self.seen.borrow().url.is_empty() {
 					self.tell(
 						"eval",
 						json!({
