@@ -3123,7 +3123,6 @@ impl Session {
 			.collect();
 		waiting.sort_unstable();
 		let mut changed = false;
-		let mut refresh_chats = false;
 		for (at, i) in waiting {
 			let pane = &mut self.panes[i];
 			let on_screen = at < shown;
@@ -3134,10 +3133,7 @@ impl Session {
 			if let Some(taken) = daemon.take_terminal_meta(native(pane.id), config.clone()) {
 				// A new mirror can skip a command boundary even in the same
 				// terminal instance. Ask once per batch, after the snapshots.
-				if pane.term.is_some() && self.attached.resyncs.contains(&pane.id) {
-					pane.forget_chat_handles();
-					refresh_chats = true;
-				}
+				pane.forget_chat_handles();
 				install_taken_terminal(pane, taken, daemon, Some(&mut self.attached.histories));
 				self.attached.resyncs.remove(&pane.id);
 				changed = true;
@@ -3146,7 +3142,7 @@ impl Session {
 				}
 			}
 		}
-		if refresh_chats {
+		if changed {
 			self.relist(host);
 		}
 		changed
