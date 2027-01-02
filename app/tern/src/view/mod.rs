@@ -1742,8 +1742,7 @@ fn grid_menu(app: &mut Tern, id: u64, mut menu: GridMenu) {
 			.grid(&app.ui, id)
 			.and_then(|grid| grid.command_under(&app.ui, menu.y));
 	}
-	let id = host.unwrap_or(id);
-	if term_blocks::sha_menu(app, id, menu.x, menu.y) {
+	if term_blocks::sha_menu(app, host.unwrap_or(id), menu.x, menu.y) {
 		return;
 	}
 	let copy = tern_surface::EditOp::Command(stencil_ui::EditCommand::Copy);
@@ -1962,13 +1961,15 @@ fn grid_typed(app: &mut Tern, id: u64) {
 /// ([`routed_link`]), and their `tern.route.open` handlers see the
 /// files.
 pub(super) fn open_url(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::Modifiers) {
-	open_url_from(app, id, url, mods, LinkOrigin::InApp);
+	let (id, origin) = pane_link(&app.session, id);
+	open_url_from(app, id, url, mods, origin);
 }
 
 /// A plugin can change the target, but not where the request came from.
 #[derive(Clone, Copy)]
 enum LinkOrigin {
 	InApp,
+	Omp,
 	System,
 }
 
@@ -1979,8 +1980,6 @@ fn open_url_from(
 	mods: stencil_ui::Modifiers,
 	origin: LinkOrigin,
 ) {
-	// A link in a tmux pane mirror's overlay opens from its host pane.
-	let id = app.session.mirror_host(id).unwrap_or(id);
 	if app.is_embed() || !routed_link(app, id, url, mods, origin) {
 		follow_link(app, id, url, mods, true, origin);
 	}
@@ -2210,7 +2209,7 @@ fn follow_link(
 /// last. Explicit splits and links handed to Tern by the system stay separate.
 fn open_link_in_tern(app: &mut Tern, id: u64, url: &str, origin: LinkOrigin) {
 	app.session.focus(id);
-	if matches!(origin, LinkOrigin::InApp)
+	if matches!(origin, LinkOrigin::Omp)
 		&& let Some((block, after)) = omp_link_tab(app, id)
 		&& app.session.open_web_tab(block, url, after)
 	{
@@ -2227,14 +2226,9 @@ fn omp_link_tab(app: &Tern, id: u64) -> Option<(u64, u64)> {
 	use crate::session::hosts::host_of;
 
 	let session = &app.session;
-	if !session.pane(id)?.runs_omp() {
-		return None;
-	}
 	let host = host_of(id);
 	let profile = session.new_page_profile(&session.start_dir(), host);
-	session
-		.tab()?
-		.visible()
+	stage::on_screen(app)
 		.into_iter()
 		.filter_map(|block| {
 			let tabs = session.pane(block)?.tabs()?;

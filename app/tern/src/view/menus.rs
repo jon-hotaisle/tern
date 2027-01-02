@@ -683,12 +683,13 @@ pub(super) fn copy_image_item(app: &Tern, id: u64, hit: NodeId) -> Option<MenuIt
 /// adds the items about what lies under it.
 fn open_pane_menu(
 	app: &mut Tern,
-	id: u64,
+	source: u64,
 	press: Option<GridMenu>,
 	invoker: Option<NodeId>,
 	x: f32,
 	y: f32,
 ) {
+	let id = app.session.mirror_host(source).unwrap_or(source);
 	// A picture in picture has its own menu (return to split, dock, corners).
 	if app.session.is_pip(id) {
 		super::pip::pip_menu(app, id, invoker, x, y);
@@ -786,7 +787,7 @@ fn open_pane_menu(
 		.map(|url| (url, hyperlink))
 		.or_else(|| selection_url.map(|url| (url, false)));
 	if let Some((url, hyperlink)) = link {
-		items.extend(link_items(app, id, url, hyperlink, target));
+		items.extend(link_items(app, source, url, hyperlink, target));
 	}
 	if selected {
 		items.push(item(Command::Copy));
@@ -1296,6 +1297,7 @@ pub(super) fn link_items(
 	target: LinkTarget,
 ) -> Vec<MenuItem> {
 	let mut items = Vec::new();
+	let (id, origin) = super::pane_link(&app.session, id);
 	let host = host_of(id);
 	// The path as written (copied) and as a click resolves it (opened).
 	let path = match file::file_url(&url, host, file::pane_dir(app, id)) {
@@ -1352,7 +1354,7 @@ pub(super) fn link_items(
 			Icon::Globe,
 			&url,
 			hyperlink,
-			move |app, url| super::open_link_in_tern(app, id, &url, super::LinkOrigin::InApp),
+			move |app, url| super::open_link_in_tern(app, id, &url, origin),
 		);
 		items.extend(if target.in_tern(&url) {
 			[inside, outside]

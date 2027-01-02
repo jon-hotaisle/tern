@@ -2442,6 +2442,33 @@ fn drawn(app: &Tern) -> Vec<u64> {
 	panes
 }
 
+/// Panes in the active tab the user can see, excluding covered and
+/// offscreen panes even when their views stay mounted.
+pub(super) fn on_screen(app: &Tern) -> Vec<u64> {
+	let Some(tab) = app.session.tab() else {
+		return Vec::new();
+	};
+	let mut shown = tab.visible();
+	// A glimpse or an expanded PiP covers the whole tab.
+	let front = tab
+		.glimpse
+		.map(|g| g.pane)
+		.or_else(|| shown.iter().copied().find(|&id| app.pip.expanded_is(id)));
+	shown.retain(|&id| {
+		if let Some(front) = front {
+			return id == front;
+		}
+		(!app.session.solo || tab.leaf_of(id) == tab.focused_leaf())
+			&& (tab.pip(id).is_none() || app.pip.shows(id) || app.pip.on_screen(id))
+			&& (tab.sheets.is_empty()
+				|| app
+					.stage
+					.pane_root(id)
+					.is_some_and(|root| !app.ui.has_class(root, "away")))
+	});
+	shown
+}
+
 /// The pane with the keys on the stage: the front summoned pane, else the
 /// shown tab's focused one.
 fn keyed(app: &Tern) -> Option<u64> {

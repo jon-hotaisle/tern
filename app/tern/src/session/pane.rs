@@ -2073,10 +2073,15 @@ impl Pane {
 	}
 
 	/// A terminal-mode omp can report a session without drawing a surface.
-	/// Use the current command's handle, not a user variable left in the grid.
+	/// The daemon may have seen that report before this window attached.
+	/// Unlike those handles, a grid's user variable can outlive the command.
 	pub(crate) fn runs_omp(&self) -> bool {
 		self.shows_omp()
-			|| matches!(self.commands.handles.handle, Some(shell_events::SessionHandle::Omp(_)))
+			|| match self.commands.handles.handle {
+				Some(shell_events::SessionHandle::Omp(_)) => true,
+				Some(shell_events::SessionHandle::Acp(_)) => false,
+				None => self.agent.listed_omp_session.is_some(),
+			}
 	}
 
 	/// Whether the pane shows an omp chat: its program's live surface speaks
