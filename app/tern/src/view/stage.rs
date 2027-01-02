@@ -2458,27 +2458,26 @@ pub(super) fn on_screen(app: &Tern) -> Vec<u64> {
 			.map(|root| app.ui.rect_now(root).raw()),
 		_ => None,
 	};
-	// An expanded block covers the others even if they remain mounted.
-	let front = tab
-		.glimpse
-		.map(|g| g.pane)
-		.or_else(|| shown.iter().copied().find(|&id| app.pip.expanded_is(id)))
-		.or_else(|| match tab.root {
-			Node::Leaf(id) if !tab.sheets.is_empty() => super::workplane::xp::front(app, id),
-			_ => None,
-		});
+	let front = tab.glimpse.map(|g| g.pane).or_else(|| match tab.root {
+		Node::Leaf(id) if !tab.sheets.is_empty() => super::workplane::xp::front(app, id),
+		_ => None,
+	});
 	shown.retain(|&id| {
 		if let Some(front) = front {
 			return id == front;
 		}
+		let pip = tab.pip(id);
 		(!app.session.solo || tab.leaf_of(id) == tab.focused_leaf())
-			&& (tab.pip(id).is_none() || app.pip.shows(id) || app.pip.on_screen(id))
+			&& !app.pip.covers(id, pip.map_or(id, |p| p.owner))
+			&& (pip.is_none() || app.pip.shows(id) || app.pip.on_screen(id))
 			&& (tab.sheets.is_empty()
 				|| plane
 					.zip(app.stage.pane_root(id))
 					.is_some_and(|(plane, root)| {
 						let overlap = plane.intersect(&app.ui.rect_now(root).raw());
-						overlap.w > 0.0 && overlap.h > 0.0 && !app.ui.has_class(root, "away")
+						!overlap.is_empty()
+							&& !app.ui.has_class(root, "away")
+							&& !super::chat_select::covered(&app.ui, root, root, overlap)
 					}))
 	});
 	shown

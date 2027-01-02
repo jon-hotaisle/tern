@@ -3857,6 +3857,7 @@ impl Session {
 				.with(Events::CWD_CHANGED),
 		);
 		let me = client.conn_id();
+		self.forget_chat_handles(host);
 		let listed = self.inspect_later(host, client);
 		self.attached.presence.insert(host, Presence {
 			feed: Some(feed),
@@ -3864,6 +3865,17 @@ impl Session {
 			me,
 			..Presence::default()
 		});
+	}
+
+	/// A command may have ended while disconnected. Let a fresh inspection
+	/// or subsequent terminal output identify the chat after either sort of
+	/// reattach.
+	fn forget_chat_handles(&mut self, host: HostId) {
+		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
+			pane.commands.handles = super::shell_events::HandleTracker::new();
+			pane.agent.listed_omp_session = None;
+			pane.agent.listed_acp_session = None;
+		}
 	}
 
 	/// Asks host `host`'s daemon (`client`) what it holds, on a worker:
@@ -3914,13 +3926,7 @@ impl Session {
 		ask: impl FnOnce(&Self) -> Option<Receiver<Inspect>>,
 	) {
 		self.hear_events(host, sent);
-		// We may have missed the end of a command while disconnected.
-		// Let the fresh inspection or subsequent output identify the chat.
-		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
-			pane.commands.handles = super::shell_events::HandleTracker::new();
-			pane.agent.listed_omp_session = None;
-			pane.agent.listed_acp_session = None;
-		}
+		self.forget_chat_handles(host);
 		let relisted = ask(self);
 		if let Some(p) = self.attached.presence.get_mut(&host) {
 			p.moved.clear();

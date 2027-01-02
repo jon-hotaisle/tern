@@ -610,7 +610,7 @@ pub(in crate::view) fn follow(app: &mut Tern) {
 /// Whether something is over all of `area` (window px) of transcript `main`:
 /// of the points tried there none is the transcript's, whatever covers it (a
 /// sheet or its scrim, the drawer's). The menu's own `layer` covers nothing.
-fn covered(ui: &Document, main: NodeId, layer: NodeId, area: Rect) -> bool {
+pub(super) fn covered(ui: &Document, main: NodeId, layer: NodeId, area: Rect) -> bool {
 	if area.is_empty() {
 		return false;
 	}

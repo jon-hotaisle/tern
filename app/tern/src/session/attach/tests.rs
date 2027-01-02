@@ -1228,6 +1228,8 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 	// ACP ended and omp started during the outage; a later inspection
 	// answering after omp quits must not put the shell back in the chat.
 	let (inbox, _written) = crate::session::tests::heard_pane(&mut s, id);
+	inbox.push(b"\x1b]133;C;cmdline=agent\x07");
+	s.poll();
 	s.pane_mut(id).unwrap().commands.handles.handle =
 		Some(crate::session::shell_events::SessionHandle::Acp("agent:old".into()));
 	let mut chat = inspect("/c");
