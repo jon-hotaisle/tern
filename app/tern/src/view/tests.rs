@@ -837,7 +837,7 @@ fn a_tmux_omp_link_uses_its_hosts_visible_browser_but_not_a_hidden_split() {
 	let mut term = pane.term.take().unwrap();
 	term
 		.screen_mut()
-		.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"role\":\"omp.session\"}\x1b\\");
+		.feed(b"\x1b]133;A\x07\x1b]133;C;cmdline=omp\x07\x1b]7501;state=working:app=omp\x07");
 	let id = host + 1000;
 	let view = TmuxView { mirrors: vec![id], ..TmuxView::default() };
 	pane.tmux = Some(Tmux { view, mirrors: vec![Mirror { id, term: Some(term) }] });
