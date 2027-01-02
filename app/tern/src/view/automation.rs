@@ -203,11 +203,13 @@ struct DrivenPage {
 	node:    NodeId,
 	dialog:  bool,
 	chooser: bool,
+	/// Never send files preset for one tab to an input in another.
+	preset:  Option<Vec<std::path::PathBuf>>,
 }
 
 impl DrivenPage {
 	const fn new(node: NodeId) -> Self {
-		Self { node, dialog: false, chooser: false }
+		Self { node, dialog: false, chooser: false, preset: None }
 	}
 }
 
@@ -227,8 +229,6 @@ struct Driven {
 	settings: Vec<(String, Json)>,
 	/// How dialogs are answered.
 	policy:   Policy,
-	/// The files call the next file chooser gets ([`WebCall::Files`]).
-	preset:   Option<WebCall>,
 	/// What happened.
 	ring:     Ring,
 	/// A native view shows the page (it reported [`WebReport::Opened`]).
@@ -470,18 +470,13 @@ pub fn report(app: &mut Tern, node: NodeId, report: WebReport) {
 			};
 			// A remounted tab has no dialogs from the old view. Restore its
 			// policy and scripts before navigation even if it's in the background.
-			*driven.track(node) = DrivenPage::new(node);
+			let page = driven.track(node);
+			page.dialog = false;
+			page.chooser = false;
 			clear_held(&mut app.automation.waiting, block, Held::Chooser(node));
 			clear_held(&mut app.automation.waiting, block, Held::Dialog(node));
 			driven.opened |= selected.is_some();
-			let settings = driven
-				.settings
-				.iter()
-				.filter_map(|(_, op)| webcall::parse_call(op).ok());
-			for op in std::iter::once(WebCall::Dialogs(true)).chain(settings) {
-				let id = app.automation.web.call(&app.ui, node, op);
-				app.automation.waiting.insert(id, Waiting::Own { block });
-			}
+			driven.arm(&app.ui, node, &mut app.automation.web, &mut app.automation.waiting);
 			if selected.is_some() {
 				finish_open(app, block);
 			}
@@ -753,19 +748,12 @@ fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Optio
 				send(app, &target, name, answer, Some(held));
 				return None;
 			}
-			match answer {
-				_ if matches!(held, Held::Dialog(_)) => {
-					Some(Err(Fail::new("failed", tr!("stage.automation.no_dialog_is_open"))))
-				},
+			if let WebCall::Files(paths) = answer {
 				// No chooser is open: files arm the next one, `null` disarms.
-				WebCall::Files(None) => {
-					driven.preset = None;
-					Some(Ok(json!({})))
-				},
-				files => {
-					driven.preset = Some(files);
-					Some(Ok(json!({})))
-				},
+				page.preset = paths;
+				Some(Ok(json!({})))
+			} else {
+				Some(Err(Fail::new("failed", tr!("stage.automation.no_dialog_is_open"))))
 			}
 		},
 		_ => match webcall::parse_call(op) {
@@ -1258,7 +1246,7 @@ fn tracked_block(app: &Tern, node: NodeId) -> Option<u64> {
 fn driven(app: &mut Tern, block: u64, node: NodeId) -> &mut Driven {
 	if let Some(at) = app.automation.blocks.iter().position(|d| d.block == block) {
 		let driven = &mut app.automation.blocks[at];
-		driven.track(node);
+		driven.select(&app.ui, node, &mut app.automation.web, &mut app.automation.waiting);
 		return driven;
 	}
 	// A block the user opened: its page is most likely showing.
@@ -1278,6 +1266,38 @@ fn driven(app: &mut Tern, block: u64, node: NodeId) -> &mut Driven {
 }
 
 impl Driven {
+	/// A tab mounted before the block was adopted won't announce Opened
+	/// again when selected. Arm it before sending its first operation.
+	fn select(
+		&mut self,
+		doc: &Document,
+		node: NodeId,
+		web: &mut WebCalls,
+		waiting: &mut HashMap<u64, Waiting>,
+	) {
+		if !self.pages.iter().any(|page| page.node == node) {
+			self.pages.push(DrivenPage::new(node));
+			self.arm(doc, node, web, waiting);
+		}
+	}
+
+	fn arm(
+		&self,
+		doc: &Document,
+		node: NodeId,
+		web: &mut WebCalls,
+		waiting: &mut HashMap<u64, Waiting>,
+	) {
+		let settings = self
+			.settings
+			.iter()
+			.filter_map(|(_, op)| webcall::parse_call(op).ok());
+		for op in std::iter::once(WebCall::Dialogs(true)).chain(settings) {
+			let id = web.call(doc, node, op);
+			waiting.insert(id, Waiting::Own { block: self.block });
+		}
+	}
+
 	fn track(&mut self, node: NodeId) -> &mut DrivenPage {
 		if let Some(at) = self.pages.iter().position(|page| page.node == node) {
 			return &mut self.pages[at];
@@ -1297,7 +1317,6 @@ impl Driven {
 			engine: doc.web_slot(node).expect("a mounted browser page").needs,
 			settings: Vec::new(),
 			policy: Policy::Default,
-			preset: None,
 			ring: Ring::new(),
 			opened: false,
 			size: None,
@@ -1394,7 +1413,7 @@ pub fn keep_live(app: &mut Tern) {
 			}
 		}
 		let size = natural.or(driven.size).unwrap_or(DEFAULT_SIZE);
-		driven.track(node);
+		driven.select(ui, node, &mut automation.web, &mut automation.waiting);
 		ui.set_web_offstage(node, Some(size));
 	}
 }
@@ -1527,7 +1546,7 @@ fn release(app: &mut Tern, block: u64, node: NodeId) -> Json {
 			.filter_map(|(name, _)| default_setting(name)),
 	);
 	calls.push(WebCall::Dialogs(false));
-	for DrivenPage { node: page, dialog, chooser } in driven.pages {
+	for DrivenPage { node: page, dialog, chooser, .. } in driven.pages {
 		if app.ui.web_slot(page).is_none() {
 			continue;
 		}
@@ -1794,10 +1813,11 @@ fn page_report(app: &mut Tern, block: u64, node: NodeId, event: &WebPageEvent, s
 			None
 		},
 		WebPageEvent::Chooser { .. } => {
-			let preset = if selected { driven.preset.take() } else { None };
+			let page = driven.track(node);
+			let preset = if selected { page.preset.take() } else { None };
 			json["handled"] = json!(preset.is_some());
-			driven.track(node).chooser = preset.is_none();
-			preset
+			page.chooser = preset.is_none();
+			preset.map(|paths| WebCall::Files(Some(paths)))
 		},
 		_ => None,
 	};
@@ -1902,7 +1922,17 @@ mod tests {
 
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		let block = app.session.new_browser("https://example.com", Where::Tab);
-		app.render();
+		let key = app.session.pane(block).unwrap().tabs().unwrap().shown_key();
+		assert!(app.session.open_web_tab(block, "https://b.example/", key));
+		let second = app.session.pane(block).unwrap().tabs().unwrap().shown_key();
+		let select = |app: &mut Tern, tab| {
+			assert!(
+				app.session
+					.edit_tabs(block, stencil_kit::browser::TabEdit::Select(tab))
+			);
+			app.render();
+		};
+		select(&mut app, key);
 		let node = app
 			.stage
 			.registered::<Browser>(block)
@@ -1913,9 +1943,7 @@ mod tests {
 		driven(&mut app, block, node);
 		let chooser = WebPageEvent::Chooser { multiple: false, directories: false };
 		report(&mut app, node, WebReport::Page(chooser.clone()));
-		let key = app.session.pane(block).unwrap().tabs().unwrap().shown_key();
-		assert!(app.session.open_web_tab(block, "https://b.example/", key));
-		app.render();
+		select(&mut app, second);
 		let other = app
 			.stage
 			.registered::<Browser>(block)
@@ -1928,16 +1956,16 @@ mod tests {
 		let files = json!({"op":"files","block":block,"paths":["/tmp/next.txt"]});
 		call(&mut app, &lua, 1, &files);
 		report(&mut app, other, WebReport::Page(chooser.clone()));
-		assert!(
-			app.session
-				.edit_tabs(block, stencil_kit::browser::TabEdit::Select(key))
-		);
-		app.render();
+		select(&mut app, key);
 		call(&mut app, &lua, 2, &files);
-		report(&mut app, node, WebReport::Page(chooser.clone()));
+		select(&mut app, second);
+		report(&mut app, other, WebReport::Page(chooser.clone()));
+		select(&mut app, key);
+		report(&mut app, node, WebReport::Page(chooser));
 		let events = app.automation.blocks[0].ring.since(0);
 		assert_eq!(events["events"][3]["handled"], false);
-		assert_eq!(events["events"][4]["handled"], true);
+		assert_eq!(events["events"][4]["handled"], false);
+		assert_eq!(events["events"][5]["handled"], true);
 
 		// A profile change replaces both views. A's Opened cannot
 		// clear B's pending chooser, but B's own Opened must do so.

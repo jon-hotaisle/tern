@@ -96,6 +96,7 @@ pub(super) enum Work {
 	Measure { rect: Option<Rect>, full: bool, scale: f64, format: ImageEncoding },
 	Capture(ImageEncoding),
 	Pdf,
+	Files,
 	Input { end: u64, remaining: u64 },
 }
 
@@ -122,6 +123,10 @@ impl Work {
 			},
 			Self::Capture(format) => image(&result(message, "Page.captureScreenshot")?, format)?,
 			Self::Pdf => WebAnswer::Pdf(decoded(&result(message, "Page.printToPDF")?, "pdf")?),
+			Self::Files => {
+				result(message, "DOM.setFileInputFiles")?;
+				WebAnswer::Done
+			},
 			Self::Input { end, remaining } => {
 				result(message, "Input")?;
 				// A batch gets contiguous request ids, but acknowledgements
@@ -294,7 +299,11 @@ pub(super) fn call(
 				let mut params = json!({ "backendNodeId": node });
 				params["files"] = serde_json::to_value(paths).map_err(|e| format!("files: {e}"))?;
 				let mut session = Session { client: cdp.client, target, focused: cdp.focused };
-				session.send("DOM.setFileInputFiles", params)?;
+				// A change handler can open a dialog. Keep servicing the
+				// profile until the page lets the assignment complete.
+				let id = session.post("DOM.setFileInputFiles", params)?;
+				docs.chooser = None;
+				return Ok(Reply::Waiting { id, work: Work::Files });
 			}
 			docs.chooser = None;
 		},

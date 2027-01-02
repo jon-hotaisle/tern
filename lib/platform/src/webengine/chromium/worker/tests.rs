@@ -73,7 +73,8 @@ fn child_frame() -> (String, std::thread::JoinHandle<()>) {
 			if line.unwrap().is_empty() { break; }
 		}
 		stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
-			<input type=file multiple><script>window.first = window.installed; window.webkit?.messageHandlers.stencilFrame.postMessage('child')</script>").unwrap();
+			<input type=file multiple><select><option>A<option>B</select>\
+			<script>window.first = window.installed; window.webkit?.messageHandlers.stencilFrame.postMessage('child')</script>").unwrap();
 	}).unwrap();
 	(url, server)
 }
@@ -208,6 +209,12 @@ fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) 
 	call(profile, 30, WebCall::Appearance(Some(false)));
 	call(profile, 31, WebCall::Media(None));
 	check(profile, 32, settings, "[false,false,false]");
+	check(
+		profile,
+		41,
+		"() => getComputedStyle(document.querySelector('select')).appearance",
+		r#""base-select""#,
+	);
 
 	call(profile, 33, WebCall::Dialogs(true));
 	let choose = |profile: &mut Profile<'_>| {
@@ -264,6 +271,7 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 	std::fs::write(
 		&page,
 		"<!doctype html><input><a href='missing.html'>missing</a><input type=file multiple \
+		 onchange=\"window.accepted=confirm('upload?')\" \
 		 style='position:absolute;top:80px;left:0'><input type=file webkitdirectory \
 		 style='position:absolute;top:120px;left:0'>",
 	)
@@ -340,7 +348,38 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 			assert!(directory || multiple);
 			true
 		});
-		send(&mut profile, Command::Call(y, WebCall::Files(None)));
+		if directory {
+			send(&mut profile, Command::Call(y, WebCall::Files(None)));
+		} else {
+			send(&mut profile, Command::Call(y, WebCall::Files(Some(vec![page.clone()]))));
+			let mut assigned = false;
+			let mut prompted = false;
+			until(&mut profile, &events, |e| {
+				match e {
+					Event::Answer { call, result } if call == y => {
+						result.unwrap();
+						assigned = true;
+					},
+					Event::Page(WebPageEvent::Dialog { .. }) => prompted = true,
+					_ => {},
+				}
+				prompted
+			});
+			send(&mut profile, Command::Call(91, WebCall::Dialog { accept: true, text: None }));
+			if !assigned {
+				until(
+					&mut profile,
+					&events,
+					|e| matches!(e, Event::Answer { call, result: Ok(WebAnswer::Done) } if call == y),
+				);
+			}
+			send(&mut profile, eval(92, "() => window.accepted"));
+			until(
+				&mut profile,
+				&events,
+				|e| matches!(e, Event::Answer { call:92, result:Ok(WebAnswer::Value(Some(v))) } if v == "true"),
+			);
+		}
 	}
 	send(
 		&mut profile,

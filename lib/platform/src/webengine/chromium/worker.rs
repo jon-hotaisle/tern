@@ -486,6 +486,7 @@ impl Tab {
 			cdp.send("Page.setInterceptFileChooserDialog", json!({"enabled":true}))?;
 			cdp.send("Runtime.enable", json!({}))?;
 			cdp.watch_frames()?;
+			cdp.client.install_select(&target.session)?;
 			cdp.client.set_agent(&target.session, None)?;
 			#[cfg(feature = "webview-drive")]
 			return self.drive.prepare_child(&mut cdp);
@@ -1162,7 +1163,12 @@ impl Profile<'_> {
 				if let Some(index) = tab.pending.iter().position(|p| p.work.accepts(p.id, id)) {
 					let Pending { id: first, call, work } = tab.pending.swap_remove(index);
 					let mut cdp = Session { client, target, focused: tab.focused };
+					let files = matches!(work, super::drive::Work::Files);
 					let reply = work.finish(&mut cdp, first, &mut value);
+					if files && reply.is_err() && !tab.drive.has_chooser() {
+						tab.output
+							.report(Event::Page(crate::WebPageEvent::ChooserClosed));
+					}
 					tab.reply(call, reply);
 					break;
 				}

@@ -191,6 +191,8 @@ impl Client {
 			if result["result"]["value"] != true {
 				return Err("Chrome DevTools could not open in a separate window".into());
 			}
+		} else {
+			self.install_select(&session_id)?;
 		}
 		self.send(
 			session,
@@ -203,6 +205,17 @@ impl Client {
 			json!({"worldName":WORLD,"source":BRIDGE,"runImmediately":true}),
 		)?;
 		Ok(session_id)
+	}
+
+	/// Each out-of-process iframe needs its own copy, just like the
+	/// main target. Chrome propagates it to same-process frames.
+	pub fn install_select(&mut self, session: &str) -> Result<(), String> {
+		self.send(
+			Some(session),
+			"Page.addScriptToEvaluateOnNewDocument",
+			json!({"worldName":WORLD,"source":SELECT_PICKER,"runImmediately":true}),
+		)?;
+		Ok(())
 	}
 
 	// Use the installed desktop engine's version. Chromium populates the
@@ -486,13 +499,10 @@ const UNDOCK: &str = r"(async () => {
 })()";
 
 pub(super) const WORLD: &str = "stencilChrome";
-// The binding exists only in this isolated world. Only presentation
-// metadata comes back through it, never commands or navigation requests.
-const BRIDGE: &str = r#"(() => {
- const post = value => __stencilView(JSON.stringify(value));
- // macOS's native select menu has no window in a headless target.
- // Ask Blink to paint its own picker in the document's top layer.
- if (location.protocol !== 'devtools:') {
+
+// macOS's native select menu has no window in a headless target.
+// Ask Blink to paint its own picker in the document's top layer.
+const SELECT_PICKER: &str = r#"(() => {
    const sheet = new CSSStyleSheet();
    sheet.replaceSync(`
      :where(select:not([multiple]):is(:not([size]),[size="0"],[size="1"])),
@@ -502,7 +512,12 @@ const BRIDGE: &str = r#"(() => {
      }
    `);
    document.adoptedStyleSheets.push(sheet);
- }
+})()"#;
+
+// The binding exists only in this isolated world. Only presentation
+// metadata comes back through it, never commands or navigation requests.
+const BRIDGE: &str = r#"(() => {
+ const post = value => __stencilView(JSON.stringify(value));
  // A date or color picker is a separate widget. It is included only
  // in compositor snapshots, not the page's ordinary screencast.
  let picker;
