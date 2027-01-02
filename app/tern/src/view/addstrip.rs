@@ -39,7 +39,7 @@ use super::{
 };
 use crate::{
 	layout::Dir,
-	session::Landing,
+	session::{Landing, hosts::HostId},
 	settings::{DEFAULT_AGENT, Layout},
 };
 
@@ -85,6 +85,20 @@ pub enum Block {
 }
 
 impl Block {
+	/// Detection only describes the local desktop, not a remote host's PATH.
+	pub(super) fn available(self, app: &Tern, host: HostId) -> bool {
+		match self {
+			Self::Command(command) => command.available(app),
+			#[cfg(desktop)]
+			Self::Omp => host != crate::session::hosts::LOCAL || app.session.agents.omp(),
+			#[cfg(not(desktop))]
+			Self::Omp => {
+				let _ = host;
+				true
+			},
+		}
+	}
+
 	/// Open the same block from the strip or in a chooser's slot.
 	pub(super) fn run(self, app: &mut Tern) {
 		match self {
@@ -361,14 +375,9 @@ fn open(app: &mut Tern, hovered: bool) {
 		return;
 	};
 	let children = app.ui.children(strip).to_vec();
+	let host = app.session.current_host();
 	for (&child, (_, block)) in children.iter().zip(icons()) {
-		let available = match block {
-			Block::Command(command) => command.available(app),
-			#[cfg(desktop)]
-			Block::Omp => app.session.agents.omp(),
-			#[cfg(not(desktop))]
-			Block::Omp => true,
-		};
+		let available = block.available(app, host);
 		app.ui.toggle_class(child, "off", !available);
 	}
 	if !app.tabbar.add.open {

@@ -27,7 +27,7 @@ use stencil_ui::{Document, Event, Key, NodeId, RetainedComponent, ScrollBlock, T
 use tern_icons::Icon;
 
 use super::{Tern, addstrip, block::Factory, commands::Command, guard, prefs};
-use crate::session::file::Where;
+use crate::session::{file::Where, hosts::host_of};
 
 const CHOOSER_SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../styles/chooser.css");
 
@@ -51,7 +51,8 @@ pub struct Entry {
 	/// What else the filter matches: its command's label and keywords, or
 	/// its plugin's name.
 	pub words:  String,
-	/// Its tooltip: the name with its command's keys, or its plugin.
+	/// Its name with any command keys or plugin. Don't repeat a bare label on
+	/// hover.
 	pub title:  String,
 	/// Its icon.
 	pub icon:   AnyIcon,
@@ -113,8 +114,8 @@ fn entries(app: &Tern) -> Vec<Entry> {
 		.collect();
 	out.push(Entry {
 		name:   "omp".into(),
-		words:  tr!("stage.chooser.agent").into_owned(),
-		title:  String::new(),
+		words:  String::new(),
+		title:  "omp".into(),
 		icon:   Icon::AppOmp.any(),
 		choice: Choice::Block(addstrip::Block::Omp),
 	});
@@ -282,7 +283,7 @@ impl RetainedComponent for ChooserPane {
 								type="button" role="option"
 								aria-selected={if selected == Some(i) { "true" } else { "false" }}
 								aria-keyshortcuts={number.filter(|_| active && !phone)}
-								tabindex="-1" title={entry.title.as_str()}
+								tabindex="-1" title={(entry.title != entry.name).then_some(entry.title.as_str())}
 								on:click={ChooserAction::Choose(i)}>
 								<span class="ch-icon" aria-hidden="true"><AnyIcon props={entry.icon}/></span>
 								<span class="ch-name">{entry.name.as_str()}</span>
@@ -430,23 +431,8 @@ fn mount(ui: &mut Document, body: NodeId, id: u64) -> ChooserView {
 	ChooserView { root }
 }
 
-/// Only the local desktop runs agent detection. A remote chooser runs
-/// commands on its own host, regardless of what's installed here.
-fn offers_omp(app: &Tern, id: u64) -> bool {
-	#[cfg(desktop)]
-	{
-		use crate::session::hosts;
-		hosts::host_of(id) != hosts::LOCAL || app.session.agents.omp()
-	}
-	#[cfg(not(desktop))]
-	{
-		let _ = (app, id);
-		true
-	}
-}
-
 fn fill(app: &mut Tern, id: u64) {
-	let omp = offers_omp(app, id);
+	let omp = addstrip::Block::Omp.available(app, host_of(id));
 	sync_entries(app, id, omp);
 }
 
@@ -558,7 +544,7 @@ pub fn read(app: &Tern, id: u64) -> Value {
 		.and_then(|view| app.ui.component_state::<ChooserPane>(view.root))
 		.and_then(|state| Some((state, state.entries.as_deref()?)))
 	else {
-		let omp = offers_omp(app, id);
+		let omp = addstrip::Block::Omp.available(app, host_of(id));
 		let choices: Vec<String> = entries(app)
 			.into_iter()
 			.filter(|e| e.available(omp))
@@ -584,6 +570,51 @@ mod tests {
 		session::Session,
 		settings::{AgentPlacement, NewBlocks, Settings},
 	};
+
+	#[test]
+	#[cfg(desktop)]
+	fn a_remote_chooser_offers_omp_before_local_detection() {
+		let app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let offers_omp = |host| {
+			let id = crate::session::hosts::tagged(host, 42);
+			read(&app, id)["choices"]
+				.as_array()
+				.unwrap()
+				.iter()
+				.any(|choice| choice == "omp")
+		};
+		assert!(!offers_omp(crate::session::hosts::LOCAL));
+		assert!(offers_omp(1));
+	}
+
+	#[test]
+	fn detecting_omp_keeps_the_selected_plugin_as_its_number_changes() {
+		let settings = Settings { new_blocks: NewBlocks::Ask, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.render();
+		let id = app.session.focus_id().unwrap();
+		let root = app.stage.registered::<ChooserView>(id).unwrap().root;
+		let mut entries = entries(&app);
+		entries.push(Entry {
+			name:   "Compose".into(),
+			words:  "Mail".into(),
+			title:  "Compose · Mail".into(),
+			icon:   Icon::Puzzle.any(),
+			choice: Choice::Plugin("mail.compose".into()),
+		});
+		app.ui.patch_component::<ChooserPane>(root, PaneProps {
+			id,
+			omp: false,
+			entries: Some(entries),
+		});
+		app.ui.emit(root, ChooserAction::Filter("omp".into()));
+		assert_eq!(read(&app, id)["choices"], json!(["Compose"]));
+
+		sync_entries(&mut app, id, true);
+		let chooser = read(&app, id);
+		assert_eq!(chooser["choices"], json!(["omp", "Compose"]));
+		assert_eq!(chooser["selected"], "Compose");
+	}
 
 	#[test]
 	fn detected_omp_replaces_the_chooser_even_with_another_agent_and_new_tab_placement() {
