@@ -408,7 +408,7 @@ struct Tab {
 	world:           Option<String>,
 	caret:           Option<u64>,
 	chooser:         Option<Chooser>,
-	picker:          Option<i64>,
+	picker:          Option<(String, i64)>,
 	picker_shot:     Option<u64>,
 	#[cfg(feature = "webview-drive")]
 	drive:           super::drive::Drive,
@@ -487,6 +487,7 @@ impl Tab {
 			cdp.send("Runtime.enable", json!({}))?;
 			cdp.watch_frames()?;
 			cdp.client.install_select(&target.session)?;
+			cdp.client.install_bridge(&target.session)?;
 			cdp.client.set_agent(&target.session, None)?;
 			#[cfg(feature = "webview-drive")]
 			return self.drive.prepare_child(&mut cdp);
@@ -512,6 +513,13 @@ impl Tab {
 		#[cfg(feature = "webview-drive")]
 		let held = self.drive.has_chooser();
 		self.children().retain(|c| !c.target.matches(id, session));
+		if let Some((owner, _)) = &self.picker
+			&& self.target.as_ref().is_none_or(|t| t.session != *owner)
+			&& !self.owns_child(owner)
+		{
+			self.picker = None;
+			self.picker_shot = None;
+		}
 		#[cfg(feature = "webview-drive")]
 		if held && !self.drive.has_chooser() {
 			self
@@ -767,6 +775,52 @@ impl Tab {
 		Ok(())
 	}
 
+	/// Context ids are local to a CDP session. A cross-site frame owns its
+	/// picker, but only the top-level compositor can capture the widget.
+	fn bridge(
+		&mut self,
+		client: &mut Client,
+		session: &str,
+		method: &str,
+		p: &Value,
+	) -> Result<(), String> {
+		let owns = self.picker.as_ref().is_some_and(|(owner, id)| {
+			owner == session
+				&& (method == "Runtime.executionContextsCleared" || p["executionContextId"] == *id)
+		});
+		if owns
+			&& matches!(
+				method,
+				"Runtime.executionContextDestroyed" | "Runtime.executionContextsCleared"
+			) {
+			self.picker = None;
+			self.picker_shot = None;
+		}
+		if method == "Runtime.bindingCalled"
+			&& let Some(open) = protocol::binding(&self.output, p, self.history)
+			&& let Some(context) = p["executionContextId"].as_i64()
+			&& (open || owns)
+		{
+			if !open {
+				self.picker = None;
+			} else if !owns {
+				self.picker = Some((session.to_owned(), context));
+			}
+			// Coalesce snapshots while open. Always capture dismissal.
+			if self.visible
+				&& (!open || self.picker_shot.is_none())
+				&& let Some(target) = &self.target
+			{
+				self.picker_shot = Some(client.post(
+					Some(&target.session),
+					"Page.captureScreenshot",
+					json!({"format":"jpeg","quality":94}),
+				)?);
+			}
+		}
+		Ok(())
+	}
+
 	fn event(&mut self, client: &mut Client, method: &str, p: &mut Value) -> Result<(), String> {
 		if method == "Runtime.executionContextsCleared"
 			|| (method == "Runtime.executionContextDestroyed"
@@ -776,13 +830,6 @@ impl Tab {
 					.is_some_and(|id| p["executionContextUniqueId"] == id))
 		{
 			self.clear_document();
-		}
-		// An iframe can disappear without ever sending picker:false.
-		if method == "Runtime.executionContextDestroyed"
-			&& self.picker.is_some_and(|id| p["executionContextId"] == id)
-		{
-			self.picker = None;
-			self.picker_shot = None;
 		}
 		let Some(target) = self.target.as_ref() else {
 			return Ok(());
@@ -858,21 +905,6 @@ impl Tab {
 				let context = &p["context"];
 				if context["name"] == protocol::WORLD && context["auxData"]["frameId"] == target.id {
 					self.world = context["uniqueId"].as_str().map(str::to_owned);
-				}
-			},
-			"Runtime.bindingCalled" => {
-				if let Some(open) = protocol::binding(&self.output, p, self.history)
-					&& let Some(context) = p["executionContextId"].as_i64()
-					&& (open || self.picker == Some(context))
-				{
-					self.picker = open.then_some(context);
-					// Coalesce snapshots while a widget is open. Always capture
-					// its dismissal even when a previous frame is still in flight.
-					if self.visible && (!open || self.picker_shot.is_none()) {
-						self.picker_shot = Some(
-							cdp.post("Page.captureScreenshot", json!({"format":"jpeg","quality":94}))?,
-						);
-					}
 				}
 			},
 			"Page.windowOpen" => {
@@ -1220,6 +1252,7 @@ impl Profile<'_> {
 				return tab.attached(client, &params);
 			}
 			tab.chooser_event(client, session, method, &params)?;
+			tab.bridge(client, session, method, &params)?;
 			#[cfg(feature = "webview-drive")]
 			{
 				let held = matches!(

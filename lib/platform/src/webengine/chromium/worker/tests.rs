@@ -234,6 +234,18 @@ fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) 
 	call(profile, 36, WebCall::Files(None));
 	check(profile, 37, selection, r#""child.txt""#);
 	choose(profile);
+	let child = profile.tabs[&2].drive.children[0].target.session.clone();
+	profile
+		.message(json!({
+			"sessionId":child,"method":"Runtime.bindingCalled",
+			"params":{"name":"__stencilView","executionContextId":800,"payload":"{\"picker\":true}"},
+		}))
+		.unwrap();
+	let main = profile.tabs[&2].target.as_ref().unwrap().session.clone();
+	profile.message(json!({
+		"sessionId":main,"method":"Runtime.executionContextDestroyed","params":{"executionContextId":800},
+	})).unwrap();
+	assert_eq!(profile.tabs[&2].picker, Some((child, 800)));
 	profile
 		.command((2, eval(23, "() => document.querySelector('iframe').remove()")))
 		.unwrap();
@@ -258,6 +270,7 @@ fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) 
 	until(profile, events, |e| matches!(e, Event::Answer { call: 24, result: Err(_) }));
 	call(profile, 38, WebCall::Files(None));
 	until(profile, events, |e| matches!(e, Event::Answer { call: 38, result: Err(_) }));
+	assert_eq!(profile.tabs[&2].picker, None);
 }
 
 #[test]
@@ -325,7 +338,7 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 		}),
 	);
 	event("Runtime.executionContextDestroyed", json!({"executionContextId":801}));
-	assert_eq!(profile.tabs[&1].picker, Some(800));
+	assert_eq!(profile.tabs[&1].picker, Some((session.clone(), 800)));
 	profile.message(json!({
 		"sessionId":session,"method":"Runtime.executionContextDestroyed","params":{"executionContextId":800},
 	})).unwrap();

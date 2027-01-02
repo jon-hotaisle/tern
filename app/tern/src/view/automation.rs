@@ -758,7 +758,10 @@ fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Optio
 		},
 		_ => match webcall::parse_call(op) {
 			Ok(web) => {
-				remember(driven(app, block, node), name, op);
+				driven(app, block, node);
+				if SETTINGS.contains(&name) {
+					remember(app, &target, name, op, &web);
+				}
 				send(app, &target, name, web, None);
 				None
 			},
@@ -1701,12 +1704,23 @@ fn clipboard(app: &mut Tern, to: &To, op: &Json) -> Option<Answer> {
 	None
 }
 
-/// Remembers runtime op `name` (`op`) on `driven` when it is a setting, to
-/// replay on new native views.
-fn remember(driven: &mut Driven, name: &str, op: &Json) {
-	if SETTINGS.contains(&name) {
-		driven.settings.retain(|(kind, _)| kind != name);
-		driven.settings.push((name.to_owned(), op.clone()));
+/// Settings belong to the block. Update already armed background tabs
+/// too, before they can navigate with a revoked policy or script.
+fn remember(app: &mut Tern, target: &Target<'_>, name: &str, op: &Json, call: &WebCall) {
+	let block = target.block;
+	let automation = &mut app.automation;
+	let driven = automation
+		.blocks
+		.iter_mut()
+		.find(|d| d.block == block)
+		.expect("driven block");
+	driven.settings.retain(|(kind, _)| kind != name);
+	driven.settings.push((name.to_owned(), op.clone()));
+	for page in &driven.pages {
+		if page.node != target.node && app.ui.web_slot(page.node).is_some() {
+			let id = automation.web.call(&app.ui, page.node, call.clone());
+			automation.waiting.insert(id, Waiting::Own { block });
+		}
 	}
 }
 

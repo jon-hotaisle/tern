@@ -904,6 +904,7 @@ pub fn open(app: &mut Tern, url: &str) {
 	wasm,
 	expect(clippy::missing_const_for_fn, reason = "native routes through webview proxies")
 )]
+#[cfg(not(target_os = "macos"))]
 pub(super) fn route(
 	session: &crate::session::Session,
 	id: u64,

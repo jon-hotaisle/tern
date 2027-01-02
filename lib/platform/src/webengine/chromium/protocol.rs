@@ -194,17 +194,22 @@ impl Client {
 		} else {
 			self.install_select(&session_id)?;
 		}
+		self.install_bridge(&session_id)?;
+		Ok(session_id)
+	}
+
+	pub fn install_bridge(&mut self, session: &str) -> Result<(), String> {
 		self.send(
-			session,
+			Some(session),
 			"Runtime.addBinding",
 			json!({"name":"__stencilView","executionContextName":WORLD}),
 		)?;
 		self.send(
-			session,
+			Some(session),
 			"Page.addScriptToEvaluateOnNewDocument",
 			json!({"worldName":WORLD,"source":BRIDGE,"runImmediately":true}),
 		)?;
-		Ok(session_id)
+		Ok(())
 	}
 
 	/// Each out-of-process iframe needs its own copy, just like the
