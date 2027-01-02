@@ -322,6 +322,8 @@ async function verifyLinkPreview(port: number) {
             head::before { content:"Page title" }
             *::after { position:relative; pointer-events:auto; inset:0 }
             .reserved::after { content:none }
+            @layer reset { .layered::after { position:static!important; pointer-events:auto!important } }
+            html:focus-within::after { content:"Focused" }
             html:has([data-loading])::after { content:"New message" }
             .full::before, .full::after, .full body::before, .full body::after { content:"Page decoration" }
             a { position:fixed; left:20px; top:20px; width:160px; height:40px }
@@ -353,7 +355,18 @@ async function verifyLinkPreview(port: number) {
    check(await evaluate(`getComputedStyle(document.documentElement, '::before').content`) === JSON.stringify(`${server.url}new/next`),
       'Explicit content:none blocked the other free corners');
    await mouse(240, 'move');
+   await evaluate("document.documentElement.className = 'layered'");
+   await mouse(30, 'move');
+   check(await evaluate(`getComputedStyle(document.documentElement, '::before').content`) === JSON.stringify(`${server.url}new/next`),
+      'Preview used a corner claimed by an important page layer');
+   await mouse(240, 'move');
    await evaluate("document.documentElement.className = ''");
+   await mouse(30, 'move');
+   await evaluate("document.querySelector('a').focus()");
+   check(await preview() === '"Focused"' && await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'relative',
+      'Preview displaced the page focus decoration');
+   await evaluate("document.querySelector('a').blur()");
+   await mouse(240, 'move');
    await mouse(30, 'move');
    await evaluate("document.querySelector('span').dataset.loading = 'true'");
    await waitFor('dynamic page decoration', async () => await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'relative' || undefined);

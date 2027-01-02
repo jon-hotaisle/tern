@@ -740,7 +740,6 @@ function hide() {
 function releaseCorner() {
 	if (bounds) {
 		removeEventListener('scroll', align);
-		removeEventListener('resize', align);
 		size.disconnect();
 		bounds = null;
 	}
@@ -829,7 +828,10 @@ function hover(event) {
 	place(event);
 	// Watch disabled links too, without adopting a sheet until a URL exists.
 	let href, base, corner;
-	const ownsCorner = () => getComputedStyle(corner.element, corner.pseudo).content === style.content;
+	const ownsCorner = () => {
+		const box = getComputedStyle(corner.element, corner.pseudo);
+		return box.content === style.content && box.position === 'fixed' && box.pointerEvents === 'none';
+	};
 	refresh = () => {
 		if (!link.isConnected) return hide();
 		const next = address(link);
@@ -858,7 +860,6 @@ function hover(event) {
 				containsFixed(document.documentElement) ? document.documentElement : null;
 			if (bounds) {
 				addEventListener('scroll', align);
-				addEventListener('resize', align);
 				size ??= new ResizeObserver(align);
 				size.observe(bounds);
 			}
@@ -893,7 +894,9 @@ addEventListener('pointermove', event => {
 	else if (active) place(event);
 }, true);
 for (const type of ['pointerout', 'pointerdown', 'pointercancel']) addEventListener(type, hide, true);
-for (const type of ['blur', 'pagehide']) addEventListener(type, hide);
+// Keyboard focus and viewport changes can activate page styles without
+// a DOM mutation. A subsequent pointer move reacquires a free corner.
+for (const type of ['blur', 'pagehide', 'focusin', 'focusout', 'resize']) addEventListener(type, hide);
 for (const type of ['popstate', 'hashchange']) addEventListener(type, () => refresh?.());
 // The native URL observer also covers pushState and replaceState on
 // WebKit versions without the Navigation API. Only the isolated world
