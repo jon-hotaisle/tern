@@ -337,6 +337,9 @@ pub enum WebNeeds {
 	Basic,
 	/// Video and audio playback (a media file's player).
 	Media,
+	/// A local PDF reader or media player, not a navigable browser page.
+	#[cfg(target_os = "macos")]
+	LocalFile,
 	/// Use the system's `WKWebView` regardless of the automatic choice.
 	#[cfg(target_os = "macos")]
 	WebKit,
@@ -354,6 +357,8 @@ impl WebNeeds {
 			Self::Chromium => true,
 			#[cfg(target_os = "macos")]
 			Self::WebKit => crate::mac::web_proxies(),
+			#[cfg(target_os = "macos")]
+			Self::LocalFile => webview_proxies(),
 			Self::Basic | Self::Media => webview_proxies(),
 		}
 	}

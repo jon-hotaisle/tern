@@ -869,8 +869,17 @@ impl WebDocument for Document {
 	}
 
 	fn web_proxy(&self, node: NodeId) -> Option<&WebProxy> {
-		let own = self.web_slot(node)?.proxy.as_ref();
-		own.or_else(|| self.ext_ref::<WebState>()?.proxy.as_ref())
+		let slot = self.web_slot(node)?;
+		slot.proxy.as_ref().or_else(|| {
+			let proxy = self.ext_ref::<WebState>()?.proxy.as_ref()?;
+			// A local reader on a host without proxy support can still open
+			// the file. Never make this exception for navigable pages.
+			#[cfg(target_os = "macos")]
+			if slot.needs == WebNeeds::LocalFile && !slot.needs.supports_proxy() {
+				return None;
+			}
+			Some(proxy)
+		})
 	}
 
 	fn set_web_addresses(&mut self, node: NodeId, addresses: Option<&WebAddresses>) {

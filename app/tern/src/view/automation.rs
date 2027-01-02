@@ -196,13 +196,28 @@ impl Ring {
 	}
 }
 
+/// A dialog or chooser belongs to the page that opened it, even when
+/// another tab is selected in the same block.
+#[derive(Debug)]
+struct DrivenPage {
+	node:    NodeId,
+	dialog:  bool,
+	chooser: bool,
+}
+
+impl DrivenPage {
+	const fn new(node: NodeId) -> Self {
+		Self { node, dialog: false, chooser: false }
+	}
+}
+
 /// A browser block scripts drive.
 #[derive(Debug)]
 struct Driven {
 	/// The block.
 	block:    u64,
 	/// Pages to reset on release, including tabs no longer selected.
-	pages:    Vec<NodeId>,
+	pages:    Vec<DrivenPage>,
 	/// A different engine may not enforce the current automation policy.
 	/// Keep this one until release, including across page remounts.
 	#[cfg(target_os = "macos")]
@@ -212,10 +227,6 @@ struct Driven {
 	settings: Vec<(String, Json)>,
 	/// How dialogs are answered.
 	policy:   Policy,
-	/// A dialog waits for `dialog`.
-	dialog:   bool,
-	/// A file chooser waits for `files`.
-	chooser:  bool,
 	/// The files call the next file chooser gets ([`WebCall::Files`]).
 	preset:   Option<WebCall>,
 	/// What happened.
@@ -237,10 +248,8 @@ struct Driven {
 /// again when the page refuses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Held {
-	/// A dialog ([`Driven::dialog`]).
-	Dialog,
-	/// A file chooser ([`Driven::chooser`]).
-	Chooser,
+	Dialog(NodeId),
+	Chooser(NodeId),
 }
 
 /// Where an automation answer belongs; a Lua handle does not keep its VM state
@@ -452,31 +461,42 @@ pub fn report(app: &mut Tern, node: NodeId, report: WebReport) {
 	match report {
 		WebReport::Answer { call, result } => answered(app, call, result),
 		WebReport::Opened => {
-			let Some(block) = block_of_node(app, node) else {
+			let selected = block_of_node(app, node);
+			let Some(block) = selected.or_else(|| tracked_block(app, node)) else {
 				return;
 			};
 			let Some(driven) = app.automation.blocks.iter_mut().find(|d| d.block == block) else {
 				return;
 			};
-			driven.track(node);
-			driven.opened = true;
-			let settings: Vec<Json> = driven.settings.iter().map(|(_, op)| op.clone()).collect();
-			let web = &mut app.automation.web;
-			let mut own = vec![web.call(&app.ui, node, WebCall::Dialogs(true))];
-			own.extend(
-				settings
-					.iter()
-					.filter_map(|op| webcall::parse_call(op).ok())
-					.map(|op| web.call(&app.ui, node, op)),
-			);
-			app.automation
-				.waiting
-				.extend(own.into_iter().map(|id| (id, Waiting::Own { block })));
-			finish_open(app, block);
+			// A remounted tab has no dialogs from the old view. Restore its
+			// policy and scripts before navigation even if it's in the background.
+			*driven.track(node) = DrivenPage::new(node);
+			clear_held(&mut app.automation.waiting, block, Held::Chooser(node));
+			clear_held(&mut app.automation.waiting, block, Held::Dialog(node));
+			driven.opened |= selected.is_some();
+			let settings = driven
+				.settings
+				.iter()
+				.filter_map(|(_, op)| webcall::parse_call(op).ok());
+			for op in std::iter::once(WebCall::Dialogs(true)).chain(settings) {
+				let id = app.automation.web.call(&app.ui, node, op);
+				app.automation.waiting.insert(id, Waiting::Own { block });
+			}
+			if selected.is_some() {
+				finish_open(app, block);
+			}
 		},
 		WebReport::Page(event) => {
 			if let Some(block) = block_of_node(app, node) {
-				page_report(app, block, node, &event);
+				page_report(app, block, node, &event, true);
+			} else if matches!(
+				event,
+				WebPageEvent::ChooserClosed
+					| WebPageEvent::Chooser { .. }
+					| WebPageEvent::Dialog { .. }
+			) && let Some(block) = tracked_block(app, node)
+			{
+				page_report(app, block, node, &event, false);
 			}
 		},
 	}
@@ -723,17 +743,18 @@ fn on_block(app: &mut Tern, to: &To, block: u64, name: &str, op: &Json) -> Optio
 				Err(message) => return Some(Err(Fail::invalid(message))),
 			};
 			let driven = driven(app, block, node);
+			let page = driven.track(node);
 			let (held, flag) = if name == "dialog" {
-				(Held::Dialog, &mut driven.dialog)
+				(Held::Dialog(node), &mut page.dialog)
 			} else {
-				(Held::Chooser, &mut driven.chooser)
+				(Held::Chooser(node), &mut page.chooser)
 			};
 			if std::mem::take(flag) {
 				send(app, &target, name, answer, Some(held));
 				return None;
 			}
 			match answer {
-				_ if held == Held::Dialog => {
+				_ if matches!(held, Held::Dialog(_)) => {
 					Some(Err(Fail::new("failed", tr!("stage.automation.no_dialog_is_open"))))
 				},
 				// No chooser is open: files arm the next one, `null` disarms.
@@ -1223,6 +1244,15 @@ fn block_of_node(app: &Tern, node: NodeId) -> Option<u64> {
 		.map(|(block, _)| block)
 }
 
+/// Only previously driven tabs get settings replayed in the background.
+fn tracked_block(app: &Tern, node: NodeId) -> Option<u64> {
+	app.automation
+		.blocks
+		.iter()
+		.find(|d| d.pages.iter().any(|page| page.node == node))
+		.map(|d| d.block)
+}
+
 /// Block `block` (page element `node`) as driven: made driven on its first
 /// op (its page reports dialogs from then on).
 fn driven(app: &mut Tern, block: u64, node: NodeId) -> &mut Driven {
@@ -1248,10 +1278,12 @@ fn driven(app: &mut Tern, block: u64, node: NodeId) -> &mut Driven {
 }
 
 impl Driven {
-	fn track(&mut self, node: NodeId) {
-		if !self.pages.contains(&node) {
-			self.pages.push(node);
+	fn track(&mut self, node: NodeId) -> &mut DrivenPage {
+		if let Some(at) = self.pages.iter().position(|page| page.node == node) {
+			return &mut self.pages[at];
 		}
+		self.pages.push(DrivenPage::new(node));
+		self.pages.last_mut().expect("just added the page")
 	}
 
 	/// Block `block`, opened by scripts and driven from now on.
@@ -1260,13 +1292,11 @@ impl Driven {
 		let _ = doc;
 		Self {
 			block,
-			pages: vec![node],
+			pages: vec![DrivenPage::new(node)],
 			#[cfg(target_os = "macos")]
 			engine: doc.web_slot(node).expect("a mounted browser page").needs,
 			settings: Vec::new(),
 			policy: Policy::Default,
-			dialog: false,
-			chooser: false,
 			preset: None,
 			ring: Ring::new(),
 			opened: false,
@@ -1490,12 +1520,6 @@ fn release(app: &mut Tern, block: u64, node: NodeId) -> Json {
 		finish_open_with(app, block, Some(failure));
 	}
 	let mut calls = Vec::new();
-	if driven.dialog {
-		calls.push(WebCall::Dialog { accept: false, text: None });
-	}
-	if driven.chooser {
-		calls.push(WebCall::Files(None));
-	}
 	calls.extend(
 		driven
 			.settings
@@ -1503,12 +1527,18 @@ fn release(app: &mut Tern, block: u64, node: NodeId) -> Json {
 			.filter_map(|(name, _)| default_setting(name)),
 	);
 	calls.push(WebCall::Dialogs(false));
-	for page in driven.pages {
+	for DrivenPage { node: page, dialog, chooser } in driven.pages {
 		if app.ui.web_slot(page).is_none() {
 			continue;
 		}
-		for call in &calls {
-			let id = app.automation.web.call(&app.ui, page, call.clone());
+		let dismiss = dialog.then_some(WebCall::Dialog { accept: false, text: None });
+		let cancel = chooser.then_some(WebCall::Files(None));
+		for call in dismiss
+			.into_iter()
+			.chain(cancel)
+			.chain(calls.iter().cloned())
+		{
+			let id = app.automation.web.call(&app.ui, page, call);
 			app.automation.waiting.insert(id, Waiting::Own { block });
 		}
 		if page != node {
@@ -1685,8 +1715,8 @@ fn answered(app: &mut Tern, id: u64, result: Result<webcall::WebAnswer, String>)
 			let shown = driven.as_ref().is_some_and(|d| d.opened);
 			if let (Err(_), Some(driven), Some(held)) = (&result, driven, held) {
 				match held {
-					Held::Dialog => driven.dialog = true,
-					Held::Chooser => driven.chooser = true,
+					Held::Dialog(node) => driven.track(node).dialog = true,
+					Held::Chooser(node) => driven.track(node).chooser = true,
 				}
 			}
 			let answer = result
@@ -1717,10 +1747,22 @@ fn answered(app: &mut Tern, id: u64, result: Result<webcall::WebAnswer, String>)
 	}
 }
 
+/// A late failure cannot put an answer back on a dismissed prompt.
+fn clear_held(waiting: &mut HashMap<u64, Waiting>, block: u64, prompt: Held) {
+	for entry in waiting.values_mut() {
+		if let Waiting::Relay { block: owner, held, .. } = entry
+			&& *owner == block
+			&& *held == Some(prompt)
+		{
+			*held = None;
+		}
+	}
+}
+
 /// Records what driven block `block`'s page (element `node`) reported,
 /// answering a dialog or file chooser at once as the policy or a preset
 /// says.
-fn page_report(app: &mut Tern, block: u64, node: NodeId, event: &WebPageEvent) {
+fn page_report(app: &mut Tern, block: u64, node: NodeId, event: &WebPageEvent, selected: bool) {
 	let Some(at) = app.automation.blocks.iter().position(|d| d.block == block) else {
 		return;
 	};
@@ -1743,27 +1785,18 @@ fn page_report(app: &mut Tern, block: u64, node: NodeId, event: &WebPageEvent) {
 				Some(false) => json!("dismissed"),
 				None => Json::Null,
 			};
-			driven.dialog = accept.is_none();
+			driven.track(node).dialog = accept.is_none();
 			accept.map(|accept| WebCall::Dialog { accept, text: default.clone().filter(|_| accept) })
 		},
 		WebPageEvent::ChooserClosed => {
-			driven.chooser = false;
-			// A files request already in flight may now fail. Retrying that
-			// answer cannot bring back the dismissed input.
-			for waiting in app.automation.waiting.values_mut() {
-				if let Waiting::Relay { block: owner, held, .. } = waiting
-					&& *owner == block
-					&& *held == Some(Held::Chooser)
-				{
-					*held = None;
-				}
-			}
+			driven.track(node).chooser = false;
+			clear_held(&mut app.automation.waiting, block, Held::Chooser(node));
 			None
 		},
 		WebPageEvent::Chooser { .. } => {
-			let preset = driven.preset.take();
+			let preset = if selected { driven.preset.take() } else { None };
 			json["handled"] = json!(preset.is_some());
-			driven.chooser = preset.is_none();
+			driven.track(node).chooser = preset.is_none();
 			preset
 		},
 		_ => None,
@@ -1879,14 +1912,40 @@ mod tests {
 		let lua = Lua::new();
 		driven(&mut app, block, node);
 		let chooser = WebPageEvent::Chooser { multiple: false, directories: false };
-		page_report(&mut app, block, node, &chooser);
-		page_report(&mut app, block, node, &WebPageEvent::ChooserClosed);
+		report(&mut app, node, WebReport::Page(chooser.clone()));
+		let key = app.session.pane(block).unwrap().tabs().unwrap().shown_key();
+		assert!(app.session.open_web_tab(block, "https://b.example/", key));
+		app.render();
+		let other = app
+			.stage
+			.registered::<Browser>(block)
+			.unwrap()
+			.page(&app.ui)
+			.unwrap();
+		assert_ne!(node, other);
+		report(&mut app, other, WebReport::Page(chooser.clone()));
+		report(&mut app, node, WebReport::Page(WebPageEvent::ChooserClosed));
 		let files = json!({"op":"files","block":block,"paths":["/tmp/next.txt"]});
 		call(&mut app, &lua, 1, &files);
-		page_report(&mut app, block, node, &chooser);
+		report(&mut app, other, WebReport::Page(chooser.clone()));
+		assert!(
+			app.session
+				.edit_tabs(block, stencil_kit::browser::TabEdit::Select(key))
+		);
+		app.render();
+		call(&mut app, &lua, 2, &files);
+		report(&mut app, node, WebReport::Page(chooser.clone()));
 		let events = app.automation.blocks[0].ring.since(0);
-		assert_eq!(events["events"][0]["handled"], false);
-		assert_eq!(events["events"][2]["handled"], true);
+		assert_eq!(events["events"][3]["handled"], false);
+		assert_eq!(events["events"][4]["handled"], true);
+
+		// A profile change replaces both views. A's Opened cannot
+		// clear B's pending chooser, but B's own Opened must do so.
+		super::super::webdata::new_profile(&mut app, block, "Work");
+		report(&mut app, node, WebReport::Opened);
+		assert!(app.automation.blocks[0].track(other).chooser);
+		report(&mut app, other, WebReport::Opened);
+		assert!(!app.automation.blocks[0].track(other).chooser);
 	}
 
 	#[cfg(native)]
