@@ -324,10 +324,12 @@ async function verifyLinkPreview(port: number) {
             .reserved::after { content:none }
             @layer reset { .layered::after { position:static!important; pointer-events:auto!important } }
             .keyboard:focus-within::after { content:"Focused" }
+            html:has(input:invalid)::after { content:"Invalid email" }
             html:has([data-loading])::after { content:"New message" }
             .full::before, .full::after, .full body::before, .full body::after { content:"Page decoration" }
             a { position:fixed; left:20px; top:20px; width:160px; height:40px }
-         </style></head><body onload="fetch('/ready')"><a href="next"><span>Next</span></a>`,
+         </style></head><body onload="fetch('/ready')"><a href="next"><span>Next</span></a>
+         <input type="email" style="position:fixed;top:80px">`,
          { headers: { 'Content-Type': 'text/html' } });
       },
    });
@@ -367,6 +369,14 @@ async function verifyLinkPreview(port: number) {
       'Preview displaced the page focus decoration');
    await evaluate("document.querySelector('a').blur()");
    await evaluate("document.documentElement.className = ''");
+   await evaluate("document.querySelector('input').focus()");
+   await mouse(240, 'move');
+   await mouse(30, 'move');
+   check(await preview() === JSON.stringify(`${server.url}new/next`), 'Missing preview while editing');
+   await evaluate("document.execCommand('insertText', false, 'invalid')");
+   check(await preview() === '"Invalid email"' && await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'relative',
+      'Preview displaced the validation message');
+   await evaluate("document.querySelector('input').remove()");
    await mouse(240, 'move');
    await mouse(30, 'move');
    await evaluate("document.querySelector('span').dataset.loading = 'true'");

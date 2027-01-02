@@ -894,9 +894,10 @@ addEventListener('pointermove', event => {
 	else if (active) place(event);
 }, true);
 for (const type of ['pointerout', 'pointerdown', 'pointercancel']) addEventListener(type, hide, true);
-// Keyboard focus and viewport changes can activate page styles without
+// Keyboard, form and viewport changes can activate page styles without
 // a DOM mutation. A subsequent pointer move reacquires a free corner.
-for (const type of ['blur', 'pagehide', 'focusin', 'focusout', 'resize']) addEventListener(type, hide);
+for (const type of ['blur', 'pagehide', 'resize']) addEventListener(type, hide);
+for (const type of ['focusin', 'focusout', 'input', 'change', 'reset', 'toggle']) addEventListener(type, hide, true);
 for (const type of ['popstate', 'hashchange']) addEventListener(type, () => refresh?.());
 // The native URL observer also covers pushState and replaceState on
 // WebKit versions without the Navigation API. Only the isolated world
