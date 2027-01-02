@@ -1236,19 +1236,40 @@ impl Session {
 		self.touch();
 	}
 
+	/// Click order for the other windows following this session's settings.
+	pub(crate) const fn file_choices(&self) -> &crate::settings::FileChoices {
+		&self.file_choices
+	}
+
+	/// A peer's deferred choice may predate a click whose file is still
+	/// loading here. Compare clicks, not the order of the two reads.
+	pub(super) fn follow_file_choices(
+		&mut self,
+		next: &FileSettings,
+		choices: crate::settings::FileChoices,
+	) {
+		self.file_choices = choices;
+		self.reconcile_file_choices(next);
+	}
+
 	/// Order external changes alongside local clicks, even if another
 	/// window removes a preference or restores its previous value.
 	pub(crate) fn reconcile_file_choices(&mut self, next: &FileSettings) {
 		let old = &self.settings.files.view_modes;
 		for (key, mode) in &next.view_modes {
 			if old.get(key) != Some(mode) {
-				self
-					.file_choices
-					.insert(key.clone(), (ModeChoice::next_order(), Mode::parse(mode)));
+				let parsed = Mode::parse(mode);
+				if self.file_choices.get(key).is_none_or(|&(_, m)| m != parsed) {
+					self
+						.file_choices
+						.insert(key.clone(), (ModeChoice::next_order(), parsed));
+				}
 			}
 		}
 		for key in old.keys() {
-			if !next.view_modes.contains_key(key) {
+			if !next.view_modes.contains_key(key)
+				&& self.file_choices.get(key).is_none_or(|&(_, m)| m.is_some())
+			{
 				self
 					.file_choices
 					.insert(key.clone(), (ModeChoice::next_order(), None));
@@ -2041,6 +2062,21 @@ mod tests {
 		let table = s.swap_to_table(id).unwrap();
 		let text = s.swap_to_text(table).unwrap();
 		assert_eq!(mode(&s, text), Mode::Source);
+	}
+
+	#[test]
+	fn an_earlier_choice_in_another_window_cannot_override_a_later_pending_click() {
+		let mut first = session();
+		let mut second = session();
+		let path = Path::new("readme.md");
+		let earlier = ModeChoice::new(&first.settings.files, path, Mode::Source);
+		let later = ModeChoice::new(&second.settings.files, path, Mode::Hex);
+		first.settle_file_mode(path, Kind::Markdown, earlier, true);
+		crate::settings::publish(&first);
+		second.follow_saved().unwrap();
+		assert_eq!(second.settings.files.file_mode(path), Some(Mode::Source));
+		second.settle_file_mode(path, Kind::Markdown, later, true);
+		assert_eq!(second.settings.files.file_mode(path), Some(Mode::Hex));
 	}
 
 	#[test]
