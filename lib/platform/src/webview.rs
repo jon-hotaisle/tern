@@ -831,7 +831,8 @@ function hover(event) {
 	let href, base;
 	const ownsCorner = () => {
 		const box = getComputedStyle(corner.element, corner.pseudo);
-		return box.content === style.content && box.position === 'fixed' && box.pointerEvents === 'none';
+		return box.content === style.content && box.position === 'fixed' && box.pointerEvents === 'none' &&
+			box.display !== 'none' && box.display !== 'contents' && box.visibility === 'visible' && box.opacity !== '0';
 	};
 	refresh = () => {
 		if (!link.isConnected) return hide();

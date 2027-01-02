@@ -322,6 +322,7 @@ async function verifyLinkPreview(port: number) {
             head::before { content:"Page title" }
             *::after { position:relative; pointer-events:auto; inset:0; transition:none }
             .reserved::after { content:none }
+            .hidden::after { display:none }
             @layer reset { .layered::after { position:static!important; pointer-events:auto!important } }
             .keyboard:focus-within::after { content:"Focused" }
             html:has(input:invalid)::after { content:"Invalid email" }
@@ -355,6 +356,11 @@ async function verifyLinkPreview(port: number) {
    await evaluate("document.querySelector('a').href = 'next'");
    await mouse(240, 'move');
    check(await preview() === 'none', 'Preview survived pointer exit');
+   await evaluate("document.documentElement.className = 'hidden'");
+   await mouse(30, 'move');
+   check(await evaluate(`getComputedStyle(document.documentElement, '::before').content`) === JSON.stringify(`${server.url}new/next`),
+      'A hidden pseudo-element swallowed the preview');
+   await mouse(240, 'move');
    await evaluate("document.documentElement.className = 'reserved'");
    await mouse(30, 'move');
    check(await evaluate(`getComputedStyle(document.documentElement, '::before').content`) === JSON.stringify(`${server.url}new/next`),
