@@ -69,7 +69,7 @@ impl Review {
 
 	/// A new window still joins the stack while questions are open.
 	pub(super) fn opened(&mut self, slot: u64) {
-		self.stack.push(slot);
+		self.stack.insert(0, slot);
 	}
 
 	/// Whether the quit goes on without window `slot`, which closed.
@@ -473,11 +473,13 @@ mod tests {
 		assert_eq!(sync(&mut second), (Turn::Idle, Quit::No));
 		assert_eq!(sync(&mut third), (Turn::Asks, Quit::No));
 		focus(&mut third, true);
+		let mut background = open("4");
 		answer(&mut third, DONT_SAVE);
+		assert_eq!(sync(&mut background), (Turn::Idle, Quit::Own));
 		assert_eq!(sync(&mut third), (Turn::Idle, Quit::Own));
 		assert_eq!(sync(&mut second), (Turn::Idle, Quit::Own));
 		assert_eq!(sync(&mut first), (Turn::Idle, Quit::Last));
-		assert_eq!(open_keys(), ["3", "2", ""]);
+		assert_eq!(open_keys(), ["4", "3", "2", ""]);
 	}
 
 	/// A notebook edited after Don't Save, while another window asks, is
