@@ -1883,7 +1883,9 @@ impl Inspector {
 		};
 		let page = match inspected {
 			Inspected::Agent(page) => Page::Agent(page.page(closer(slot), sink(&web), cursor, menus)),
-			Inspected::Chromium(page) => Page::Chromium(page.page(closer(slot), sink(&web), cursor)),
+			Inspected::Chromium(page) => {
+				Page::Chromium(page.page(closer(slot), sink(&web), cursor, file_chooser(view.clone())))
+			},
 		};
 		web.page.replace(Some(page));
 		let delegate = InspectorDelegate::new(slot, mtm);
@@ -2388,6 +2390,7 @@ impl Views {
 				report(&web, &target, &address),
 				sink(&web),
 				move |cursor| view.set_cursor(cursor),
+				file_chooser(web.present.borrow().view.clone()),
 			)))
 		} else {
 			open(&web, &target, &address, store, proxy)
@@ -2834,6 +2837,42 @@ fn report(web: &Rc<Web>, target: &Target, address: &Rc<RefCell<String>>) -> Repo
 			_ => {},
 		}
 		target.report(event);
+	})
+}
+
+/// Chrome has no native window to parent an upload sheet.
+fn file_chooser(view: Retained<PageView>) -> chromium::ChooseFiles {
+	Box::new(move |multiple, directories, done| {
+		let Some(window) = view
+			.window()
+			.filter(|_| !view.isHiddenOrHasHiddenAncestor())
+		else {
+			done(Vec::new());
+			return;
+		};
+		let Some(panel) = super::dialog::open_panel(view.mtm()) else {
+			done(Vec::new());
+			return;
+		};
+		panel.setCanChooseFiles(!directories);
+		panel.setCanChooseDirectories(directories);
+		panel.setAllowsMultipleSelection(multiple && !directories);
+		let held = Cell::new(Some((panel.clone(), done)));
+		let handler = block2::RcBlock::new(move |response: objc2_app_kit::NSModalResponse| {
+			let Some((panel, done)) = held.take() else {
+				return;
+			};
+			done(if response == objc2_app_kit::NSModalResponseOK {
+				panel
+					.URLs()
+					.iter()
+					.filter_map(|url| url.to_file_path())
+					.collect()
+			} else {
+				Vec::new()
+			});
+		});
+		panel.beginSheetModalForWindow_completionHandler(&window, &handler);
 	})
 }
 

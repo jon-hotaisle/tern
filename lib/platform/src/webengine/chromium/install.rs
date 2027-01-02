@@ -49,9 +49,11 @@ const RELEASE: Release = Release {
 /// Keep successful verification for this process, not a failed attempt or a
 /// path since evicted by the system.
 pub(super) fn ensure() -> Result<PathBuf, String> {
-	static READY: Mutex<Option<PathBuf>> = Mutex::new(None);
+	// A shared lease protects the browser and its helpers while this process
+	// can still launch a profile, including between verification and spawn.
+	static READY: Mutex<Option<(PathBuf, File)>> = Mutex::new(None);
 	let mut ready = READY.lock();
-	if let Some(path) = ready.as_ref()
+	if let Some((path, _)) = ready.as_ref()
 		&& path.symlink_metadata().is_ok_and(|meta| meta.is_file())
 	{
 		return Ok(path.clone());
@@ -60,12 +62,12 @@ pub(super) fn ensure() -> Result<PathBuf, String> {
 	super::setup(Some(WebSetup::PreparingChromium));
 	let result = install();
 	super::setup(None);
-	let path = result.map_err(|e| format!("Chrome for Testing {VERSION}: {e}"))?;
-	*ready = Some(path.clone());
+	let (path, lease) = result.map_err(|e| format!("Chrome for Testing {VERSION}: {e}"))?;
+	*ready = Some((path.clone(), lease));
 	Ok(path)
 }
 
-fn install() -> io::Result<PathBuf> {
+fn install() -> io::Result<(PathBuf, File)> {
 	let root = user::Env::current()
 		.cache_dir(&crate::app_identity().id)
 		.filter(|path| path.is_absolute())
@@ -74,26 +76,108 @@ fn install() -> io::Result<PathBuf> {
 	install_in(&root)
 }
 
-pub(super) fn install_in(cache: &Path) -> io::Result<PathBuf> {
-	let root = cache.join(VERSION);
+fn private_dir(root: &Path) -> io::Result<()> {
 	stencil_os::fs::private_dirs()
 		.recursive(true)
-		.create(&root)?;
+		.create(root)?;
 	let meta = root.symlink_metadata()?;
 	if !meta.is_dir() || meta.uid() != user::uid() || meta.mode() & 0o077 != 0 {
 		return Err(io::Error::other(format!("{} is not a private directory", root.display())));
 	}
 
-	// Lock across processes before checking, so a second first launch waits
-	// for the first download instead of starting its own.
-	let lock = open_no_follow(
-		&root.join(".lock"),
+	Ok(())
+}
+
+fn lock_file(path: &Path) -> io::Result<File> {
+	open_no_follow(
+		path,
 		stencil_os::fs::private_files()
 			.create(true)
 			.truncate(false)
+			.read(true)
 			.write(true),
-	)?;
+	)
+}
+
+fn version(name: &str) -> Option<[u32; 4]> {
+	let mut parts = name.split('.');
+	let mut numbers = [0; 4];
+	for n in &mut numbers {
+		*n = parts.next()?.parse().ok()?;
+	}
+	parts.next().is_none().then_some(numbers)
+}
+
+// Only remove older installs that participate in leasing. Unknown directories
+// and legacy versions without a lease might still be in use.
+fn prune(cache: &Path) -> io::Result<()> {
+	for entry in fs::read_dir(cache)?.flatten() {
+		if let Some(old) = entry.file_name().to_str().and_then(version)
+			&& old < version(VERSION).unwrap()
+			&& entry.file_type()?.is_dir()
+			&& let Ok(lease) =
+				open_no_follow(&entry.path().join(".in-use"), File::options().write(true))
+			&& lease.try_lock().is_ok()
+		{
+			let _ = fs::remove_dir_all(entry.path());
+		}
+	}
+	Ok(())
+}
+
+pub(super) fn install_in(cache: &Path) -> io::Result<(PathBuf, File)> {
+	private_dir(cache)?;
+	let lock = lock_file(&cache.join(".install-lock"))?;
 	lock.lock()?;
+	let root = cache.join(VERSION);
+	private_dir(&root)?;
+	// Also serialize with clients using the original per-version lock.
+	let version_lock = lock_file(&root.join(".lock"))?;
+	version_lock.lock()?;
+	let lease = lock_file(&root.join(".in-use"))?;
+	lease.lock_shared()?;
+	clean_staging(&root)?;
+	let executable = prepare(&root)?;
+	if let Err(error) = prune(cache) {
+		tracing::debug!(%error, "could not clean Chromium cache");
+	}
+	Ok((executable, lease))
+}
+
+fn clean_staging(root: &Path) -> io::Result<()> {
+	for entry in fs::read_dir(root)?.flatten() {
+		if let Some(suffix) = entry.file_name().as_encoded_bytes().strip_prefix(b".tmp")
+			&& suffix.len() == 6
+			&& suffix.iter().all(u8::is_ascii_alphanumeric)
+			&& entry.file_type()?.is_dir()
+		{
+			let _ = fs::remove_dir_all(entry.path());
+		}
+	}
+	Ok(())
+}
+
+#[test]
+fn cleanup_skips_running_browsers_and_unrelated_files() {
+	let cache = tempfile::tempdir().unwrap();
+	let root = cache.path().join(VERSION);
+	let old = cache.path().join("158.0.0.1");
+	let other = cache.path().join("unrelated");
+	for dir in [&old, &root, &other] {
+		fs::create_dir_all(dir).unwrap();
+	}
+	let staging = tempfile::tempdir_in(&root).unwrap().keep();
+	let lease = lock_file(&old.join(".in-use")).unwrap();
+	lease.lock_shared().unwrap();
+	clean_staging(&root).unwrap();
+	prune(cache.path()).unwrap();
+	assert!(old.exists() && !staging.exists());
+	drop(lease);
+	prune(cache.path()).unwrap();
+	assert!(!old.exists() && other.exists());
+}
+
+fn prepare(root: &Path) -> io::Result<PathBuf> {
 	let target = root.join(RELEASE.platform);
 	let executable = target.join(EXECUTABLE);
 	let replace = match target.symlink_metadata() {
@@ -103,7 +187,7 @@ pub(super) fn install_in(cache: &Path) -> io::Result<PathBuf> {
 		Err(e) => return Err(e),
 	};
 
-	let staging = tempfile::tempdir_in(&root)?;
+	let staging = tempfile::tempdir_in(root)?;
 	let incoming = download(staging.path())?;
 	if !verified(&incoming)? {
 		return Err(io::Error::other("extracted browser failed its SHA-256 check"));
@@ -121,7 +205,15 @@ fn download(dir: &Path) -> io::Result<PathBuf> {
 	let file = File::create_new(&archive)?;
 	let mut curl = Command::new("/usr/bin/curl")
 		.args(["-q", "--fail", "--silent", "--show-error", "--proto", "=https", "--tlsv1.2"])
-		.args(["--connect-timeout", "20", "--max-time", "600", "--max-filesize"])
+		.args([
+			"--connect-timeout",
+			"20",
+			"--speed-time",
+			"60",
+			"--speed-limit",
+			"1",
+			"--max-filesize",
+		])
 		.arg(RELEASE.bytes.to_string())
 		.arg(format!("{BUCKET}/{VERSION}/{platform}/chrome-{platform}.zip"))
 		.stdout(Stdio::piped())

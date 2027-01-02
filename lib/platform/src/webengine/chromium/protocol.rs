@@ -26,6 +26,7 @@ pub(super) struct Client {
 	context:      Option<String>,
 	audio_dir:    PathBuf,
 	audio:        Option<(Target, String)>,
+	agent:        String,
 }
 
 impl Client {
@@ -39,7 +40,10 @@ impl Client {
 			context: None,
 			audio_dir: dir.join("TabAudio"),
 			audio: None,
+			agent: String::new(),
 		};
+		let version = client.send(None, "Browser.getVersion", json!({}))?;
+		client.agent = required(&version, "userAgent")?.replace("HeadlessChrome/", "Chrome/");
 		if private {
 			let result =
 				client.send(None, "Target.createBrowserContext", json!({"disposeOnDetach":true}))?;
@@ -171,6 +175,10 @@ impl Client {
 		let session = Some(session_id.as_str());
 		self.send(session, "Page.enable", json!({}))?;
 		self.send(session, "Runtime.enable", json!({}))?;
+		self.send(session, "Page.setInterceptFileChooserDialog", json!({"enabled":true}))?;
+		if !inspector {
+			self.set_agent(&session_id, None)?;
+		}
 		if inspector {
 			// Only the bundled DevTools frontend, never the inspected site.
 			let result = self.send(
@@ -195,6 +203,28 @@ impl Client {
 			json!({"worldName":WORLD,"source":BRIDGE,"runImmediately":true}),
 		)?;
 		Ok(session_id)
+	}
+
+	// Use the installed desktop engine's version. Chromium populates the
+	// optional client hints (brands, full versions, bitness) itself.
+	pub fn set_agent(&mut self, session: &str, agent: Option<&str>) -> Result<(), String> {
+		let params = if let Some(agent) = agent {
+			json!({"userAgent":agent})
+		} else {
+			let os = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+			let version = format!("{}.{}.{}", os.majorVersion, os.minorVersion, os.patchVersion);
+			let architecture = if cfg!(target_arch = "aarch64") {
+				"arm"
+			} else {
+				"x86"
+			};
+			json!({"userAgent":self.agent, "userAgentMetadata":{
+				"platform":"macOS", "platformVersion":version, "architecture":architecture,
+				"model":"", "mobile":false,
+			}})
+		};
+		self.send(Some(session), "Emulation.setUserAgentOverride", params)?;
+		Ok(())
 	}
 
 	pub fn post(
@@ -298,6 +328,11 @@ impl Session<'_> {
 		self.focused
 	}
 
+	#[cfg(feature = "webview-drive")]
+	pub const fn next_id(&self) -> u64 {
+		self.client.next + 1
+	}
+
 	pub fn send(&mut self, method: &str, params: Value) -> Result<Value, String> {
 		self.client.send(Some(&self.target.session), method, params)
 	}
@@ -371,6 +406,7 @@ impl Session<'_> {
 		Ok(Some(Screencast { data, width, height }))
 	}
 
+	#[cfg(all(test, feature = "webview-drive"))]
 	pub fn eval(&mut self, body: &str) -> Result<Value, String> {
 		let tree = self.send("Page.getFrameTree", json!({}))?;
 		let world = self.send(
@@ -389,6 +425,13 @@ pub(super) struct Screencast {
 }
 
 impl Screencast {
+	pub fn picker(result: &mut Value, (width, height, _): (u32, u32, f64)) -> Option<Self> {
+		let Value::String(data) = result["data"].take() else {
+			return None;
+		};
+		Some(Self { data, width, height })
+	}
+
 	pub fn decode(self) -> Option<WebViewSnapshot> {
 		let bytes = STANDARD.decode(self.data).ok()?;
 		let limits = Limits { side: 16384, pixels: 40_000_000 };
@@ -429,11 +472,44 @@ const UNDOCK: &str = r"(async () => {
  return controller.dockSide() === 'undocked';
 })()";
 
-const WORLD: &str = "stencilChrome";
+pub(super) const WORLD: &str = "stencilChrome";
 // The binding exists only in this isolated world. Only presentation
 // metadata comes back through it, never commands or navigation requests.
 const BRIDGE: &str = r#"(() => {
  const post = value => __stencilView(JSON.stringify(value));
+ // macOS's native select menu has no window in a headless target.
+ // Ask Blink to paint its own picker in the document's top layer.
+ if (location.protocol !== 'devtools:') {
+   const sheet = new CSSStyleSheet();
+   sheet.replaceSync(`
+     :where(select:not([multiple]):is(:not([size]),[size="0"],[size="1"])),
+     :where(select)::picker(select) { appearance: base-select; }
+     :where(select:not([multiple]):is(:not([size]),[size="0"],[size="1"])) {
+       background-color: Field; color: FieldText;
+     }
+   `);
+   document.adoptedStyleSheets.push(sheet);
+ }
+ // A date or color picker is a separate widget. It is included only
+ // in compositor snapshots, not the page's ordinary screencast.
+ let picker;
+ const watch = e => {
+   const el = e.composedPath()[0];
+   if (!e.isTrusted || !(el instanceof HTMLInputElement) ||
+       !/^(date|datetime-local|month|week|time|color)$/.test(el.type) || picker) return;
+   requestAnimationFrame(function tick() {
+     if (!el.matches(':open')) {
+       if (picker === el) { picker = null; post({picker:false}); }
+       return;
+     }
+     if (picker && picker !== el) return;
+     picker = el;
+     post({picker:true});
+     setTimeout(() => requestAnimationFrame(tick), 50);
+   });
+ };
+ addEventListener('click', watch, true);
+ addEventListener('keydown', watch, true);
  let last;
  addEventListener('pointerover', e => {
    const cursor = getComputedStyle(e.target).cursor.split(',').pop().trim();
@@ -468,16 +544,15 @@ const BRIDGE: &str = r#"(() => {
  }, {once:true});
 })()"#;
 
-pub(super) fn binding(output: &Output, params: &Value, (back, forward): (bool, bool)) {
+pub(super) fn binding(
+	output: &Output,
+	params: &Value,
+	(back, forward): (bool, bool),
+) -> Option<bool> {
 	if params["name"] != "__stencilView" {
-		return;
+		return None;
 	}
-	let Some(payload) = params["payload"].as_str() else {
-		return;
-	};
-	let Ok(value) = serde_json::from_str::<Value>(payload) else {
-		return;
-	};
+	let value = serde_json::from_str::<Value>(params["payload"].as_str()?).ok()?;
 	if let Some(name) = value["cursor"].as_str() {
 		let cursor = Cursor::ALL
 			.iter()
@@ -500,4 +575,5 @@ pub(super) fn binding(output: &Output, params: &Value, (back, forward): (bool, b
 			..WebContextMenu::default()
 		}));
 	}
+	value["picker"].as_bool()
 }

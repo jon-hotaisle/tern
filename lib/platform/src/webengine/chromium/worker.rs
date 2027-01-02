@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 use stencil_thread::{Builder, Qos, pool};
 
 use super::{
@@ -38,6 +39,11 @@ pub(super) enum Command {
 	Input(Input),
 	Dispatch(&'static str, Value),
 	Caret(&'static str),
+	Chosen {
+		session: String,
+		request: u64,
+		paths:   Vec<PathBuf>,
+	},
 	#[cfg(feature = "webview-drive")]
 	Call(u64, crate::WebCall),
 }
@@ -56,7 +62,7 @@ fn store_key(store: &str) -> String {
 fn root(store: &str) -> Result<PathBuf, String> {
 	let base = stencil_os::user::Env::current()
 		.state_dir(&crate::app_identity().id)
-		.ok_or("No application data directory for Chromium")?;
+		.ok_or_else(|| tr!("webview.chromium_unavailable").into_owned())?;
 	// Profile names are case sensitive even on a case-insensitive volume.
 	Ok(base.join("Chromium").join(store_key(store)))
 }
@@ -68,9 +74,7 @@ pub(super) fn connect(
 	proxy: Option<WebProxy<'_>>,
 ) -> Result<flume::Sender<Request>, String> {
 	if proxy.is_some_and(|p| !p.user.is_empty()) {
-		return Err(
-			"Chromium cannot use a proxy with credentials. Choose WebKit for this profile.".into(),
-		);
+		return Err(tr!("webview.chromium_proxy").into_owned());
 	}
 	let route = proxy.map(|p| p.url());
 	let Some(store) = store else {
@@ -102,7 +106,7 @@ fn persistent(
 		&& let Some(tx) = running.requests.upgrade()
 	{
 		if !clearing && running.proxy != proxy {
-			return Err("Close this profile’s other Chromium tabs before changing its proxy.".into());
+			return Err(tr!("webview.chromium_proxy_busy").into_owned());
 		}
 		return Ok(tx);
 	}
@@ -343,10 +347,17 @@ impl Frames {
 }
 
 #[cfg(feature = "webview-drive")]
-struct Evaluation {
+struct Pending {
 	id:   u64,
 	call: u64,
-	find: bool,
+	work: super::drive::Work,
+}
+
+struct Chooser {
+	request:  u64,
+	node:     i64,
+	frame:    String,
+	multiple: bool,
 }
 
 struct Tab {
@@ -365,7 +376,12 @@ struct Tab {
 	navigation:      Option<u64>,
 	failed:          bool,
 	#[cfg(feature = "webview-drive")]
-	evaluations:     Vec<Evaluation>,
+	pending:         Vec<Pending>,
+	world:           Option<String>,
+	caret:           Option<u64>,
+	chooser:         Option<Chooser>,
+	picker:          bool,
+	picker_shot:     Option<u64>,
 	#[cfg(feature = "webview-drive")]
 	drive:           super::drive::Drive,
 }
@@ -388,13 +404,29 @@ impl Tab {
 			navigation: None,
 			failed: false,
 			#[cfg(feature = "webview-drive")]
-			evaluations: Vec::new(),
+			pending: Vec::new(),
+			world: None,
+			caret: None,
+			chooser: None,
+			picker: false,
+			picker_shot: None,
 			#[cfg(feature = "webview-drive")]
 			drive: super::drive::Drive::default(),
 		}
 	}
 
+	fn clear_document(&mut self) {
+		self.world = None;
+		self.chooser = None;
+		self.picker = false;
+		self.picker_shot = None;
+		if self.caret.take().is_some() {
+			self.output.caret(None);
+		}
+	}
+
 	fn detach(&mut self) {
+		self.clear_document();
 		self.target = None;
 		self.stream = Stream::Off;
 		self.navigation = None;
@@ -408,10 +440,10 @@ impl Tab {
 		#[cfg(feature = "webview-drive")]
 		{
 			self.drive.detach();
-			for pending in self.evaluations.drain(..) {
+			for pending in self.pending.drain(..) {
 				self.output.report(Event::Answer {
 					call:   pending.call,
-					result: Err("Chromium page closed during evaluation".into()),
+					result: Err(tr!("webview.crashed").into_owned()),
 				});
 			}
 		}
@@ -444,6 +476,20 @@ impl Tab {
 			self.navigation = Some(cdp.post("Page.navigate", json!({"url":self.url}))?);
 		}
 		Ok(())
+	}
+
+	#[cfg(feature = "webview-drive")]
+	fn reply(&mut self, call: u64, reply: Result<super::drive::Reply, String>) {
+		use super::drive::Reply;
+		let result = match reply {
+			Ok(Reply::Waiting { id, work }) => {
+				self.pending.push(Pending { id, call, work });
+				return;
+			},
+			Ok(Reply::Now(answer)) => Ok(answer),
+			Err(why) => Err(why),
+		};
+		self.output.report(Event::Answer { call, result });
 	}
 
 	fn command(&mut self, client: &mut Client, cmd: Command) -> Result<(), String> {
@@ -510,28 +556,33 @@ impl Tab {
 				cdp.post(method, params)?;
 			},
 			Command::Caret(body) => {
-				let value = cdp
-					.eval(body)
-					.ok()
-					.and_then(|v| v.as_str().map(str::to_owned));
-				self.output.post(move |view| {
-					if let Some(then) = view.caret.take() {
-						then(value);
-					}
-				});
+				if let Some(world) = &self.world {
+					self.caret = Some(cdp.post(
+						"Runtime.evaluate",
+						json!({
+							"uniqueContextId":world, "expression":format!("(() => {{ {body} }})()"), "returnByValue":true
+						}),
+					)?);
+				} else {
+					self.output.caret(None);
+				}
+			},
+			Command::Chosen { session, request, paths } => {
+				if session == target.session
+					&& self.chooser.as_ref().is_some_and(|c| c.request == request)
+					&& let Some(chooser) = self.chooser.take()
+					&& !paths.is_empty()
+				{
+					cdp.post(
+						"DOM.setFileInputFiles",
+						json!({"backendNodeId":chooser.node,"files":paths}),
+					)?;
+				}
 			},
 			#[cfg(feature = "webview-drive")]
 			Command::Call(call, op) => {
-				use super::drive::Reply;
-				let result = match super::drive::call(&mut self.drive, &mut cdp, op) {
-					Ok(Reply::Evaluating { id, find }) => {
-						self.evaluations.push(Evaluation { id, call, find });
-						return Ok(());
-					},
-					Ok(Reply::Now(answer)) => Ok(answer),
-					Err(why) => Err(why),
-				};
-				self.output.report(Event::Answer { call, result });
+				let reply = super::drive::call(&mut self.drive, &mut cdp, op, self.world.as_deref());
+				self.reply(call, reply);
 			},
 			Command::Open(..) | Command::Clear(_) | Command::Close => unreachable!("profile command"),
 		}
@@ -554,6 +605,22 @@ impl Tab {
 	}
 
 	fn event(&mut self, client: &mut Client, method: &str, p: &mut Value) -> Result<(), String> {
+		if method == "Runtime.executionContextsCleared"
+			|| (method == "Runtime.executionContextDestroyed"
+				&& self
+					.world
+					.as_deref()
+					.is_some_and(|id| p["executionContextUniqueId"] == id))
+		{
+			self.clear_document();
+		}
+		if self.chooser.as_ref().is_some_and(|c| match method {
+			"Page.frameDetached" => p["frameId"] == c.frame,
+			"Page.frameNavigated" => p["frame"]["id"] == c.frame,
+			_ => false,
+		}) {
+			self.chooser = None;
+		}
 		let Some(target) = self.target.as_ref() else {
 			return Ok(());
 		};
@@ -569,7 +636,9 @@ impl Tab {
 		}
 		match method {
 			"Page.screencastFrame" => {
-				if let Some(data) = cdp.frame(p, self.layout, &mut self.stream)? {
+				if let Some(data) = cdp.frame(p, self.layout, &mut self.stream)?
+					&& !self.picker
+				{
 					Frames::submit(&self.frames, &self.output, data);
 				}
 			},
@@ -615,7 +684,7 @@ impl Tab {
 					// A link click has no Page.navigate reply with an errorText.
 					if frame["unreachableUrl"].is_string() && !self.failed {
 						self.failed = true;
-						self.fail("Chromium could not load this page".into());
+						self.fail(tr!("web_error.not_loaded").into_owned());
 					}
 					// A renderer swap can retire the old page before the reply.
 					// Only the newest navigation owns the toolbar's history.
@@ -626,7 +695,42 @@ impl Tab {
 					};
 				}
 			},
-			"Runtime.bindingCalled" => protocol::binding(&self.output, p, self.history),
+			"Runtime.executionContextCreated" => {
+				let context = &p["context"];
+				if context["name"] == protocol::WORLD && context["auxData"]["frameId"] == target.id {
+					self.world = context["uniqueId"].as_str().map(str::to_owned);
+				}
+			},
+			"Runtime.bindingCalled" => {
+				if let Some(open) = protocol::binding(&self.output, p, self.history) {
+					self.picker = open;
+					// Coalesce snapshots while a widget is open. Always capture
+					// its dismissal even when a previous frame is still in flight.
+					if self.visible && (!open || self.picker_shot.is_none()) {
+						self.picker_shot = Some(
+							cdp.post("Page.captureScreenshot", json!({"format":"jpeg","quality":94}))?,
+						);
+					}
+				}
+			},
+			"Page.fileChooserOpened" => {
+				#[cfg(feature = "webview-drive")]
+				if self.drive.dialogs {
+					return Ok(());
+				}
+				if self.visible
+					&& let Some(node) = p["backendNodeId"].as_i64()
+					&& let Some(frame) = p["frameId"].as_str()
+				{
+					let request = cdp.post("DOM.describeNode", json!({"backendNodeId":node}))?;
+					self.chooser = Some(Chooser {
+						request,
+						node,
+						frame: frame.to_owned(),
+						multiple: p["mode"] == "selectMultiple",
+					});
+				}
+			},
 			"Page.windowOpen" => {
 				if let Some(url) = p["url"].as_str().filter(|url| !url.is_empty()) {
 					self.output.report(Event::NewWindow(url.to_owned()));
@@ -813,6 +917,7 @@ impl Profile<'_> {
 				Command::Visible(on) => tab.visible = on,
 				Command::Mute(on) => tab.muted = on,
 				Command::Focus(on) => tab.focused = on,
+				Command::Caret(_) => tab.output.caret(None),
 				#[cfg(feature = "webview-drive")]
 				Command::Call(call, op) => {
 					let result = tab.drive.reset_detached(op);
@@ -848,12 +953,46 @@ impl Profile<'_> {
 					}
 					break;
 				}
+				if tab.caret == Some(id) {
+					tab.caret = None;
+					tab.output.caret(
+						value["result"]["result"]["value"]
+							.as_str()
+							.map(str::to_owned),
+					);
+					break;
+				}
+				if tab.picker_shot == Some(id) {
+					tab.picker_shot = None;
+					if tab.visible
+						&& let Some(data) = Screencast::picker(&mut value["result"], tab.layout)
+					{
+						Frames::submit(&tab.frames, &tab.output, data);
+					}
+					break;
+				}
+				let Some(target) = &tab.target else { continue };
+				if let Some(chooser) = &tab.chooser
+					&& chooser.request == id
+				{
+					let node = &value["result"]["node"];
+					if tab.visible && node["backendNodeId"] == chooser.node {
+						let directories = node["attributes"]
+							.as_array()
+							.is_some_and(|list| list.iter().step_by(2).any(|a| a == "webkitdirectory"));
+						tab.output
+							.choose(target.session.clone(), id, chooser.multiple, directories);
+					} else {
+						tab.chooser = None;
+					}
+					break;
+				}
 				#[cfg(feature = "webview-drive")]
-				if let Some(index) = tab.evaluations.iter().position(|pending| pending.id == id) {
-					let Evaluation { call, find, .. } = tab.evaluations.swap_remove(index);
-					let result =
-						super::drive::answer(protocol::result(&mut value, "Runtime.evaluate"), find);
-					tab.output.report(Event::Answer { call, result });
+				if let Some(index) = tab.pending.iter().position(|p| p.work.accepts(p.id, id)) {
+					let Pending { id: first, call, work } = tab.pending.swap_remove(index);
+					let mut cdp = Session { client, target, focused: tab.focused };
+					let reply = work.finish(&mut cdp, first, &mut value);
+					tab.reply(call, reply);
 					break;
 				}
 			}
@@ -884,7 +1023,7 @@ impl Profile<'_> {
 				}
 				tab.detach();
 				tab.output
-					.report(Event::Gone("Chromium page closed".into()));
+					.report(Event::Gone(tr!("webview.crashed").into_owned()));
 			}
 			return Ok(());
 		}

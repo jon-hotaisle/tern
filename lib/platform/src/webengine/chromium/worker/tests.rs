@@ -51,7 +51,7 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 	let dir = tempfile::tempdir().unwrap();
 	let cache = std::env::var_os("STENCIL_TEST_CHROME_CACHE")
 		.map_or_else(|| dir.path().join("cache"), std::path::PathBuf::from);
-	let exe = install::install_in(&cache).unwrap();
+	let (exe, _lease) = install::install_in(&cache).unwrap();
 	let page = dir.path().join("page.html");
 	std::fs::write(&page, "<!doctype html><input><a href='missing.html'>missing</a>").unwrap();
 	let url = url::Url::from_file_path(&page).unwrap();
@@ -94,11 +94,37 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 			 el.oninput = () => resolve(el.value); })",
 		),
 	);
-	send(&mut profile, Command::Dispatch("Input.insertText", json!({"text":"typed"})));
+	send(
+		&mut profile,
+		Command::Call(10, WebCall::Input(vec![crate::WebInput::Text("typed".into())])),
+	);
 	until(
 		&mut profile,
 		&events,
 		|e| matches!(e, Event::Answer { call: 3, result: Ok(WebAnswer::Value(Some(text))) } if text == r#""typed""#),
+	);
+
+	send(&mut profile, Command::Size(640, 360, 2.0));
+	send(
+		&mut profile,
+		Command::Call(11, WebCall::Capture {
+			rect:   None,
+			full:   false,
+			scale:  1.0,
+			format: crate::ImageEncoding::Png,
+		}),
+	);
+	until(&mut profile, &events, |e| {
+		matches!(e, Event::Answer {
+			call:   11,
+			result: Ok(WebAnswer::Image { width: 640, height: 360, .. }),
+		})
+	});
+	send(&mut profile, Command::Call(12, WebCall::Pdf));
+	until(
+		&mut profile,
+		&events,
+		|e| matches!(e,Event::Answer{call:12,result:Ok(WebAnswer::Pdf(bytes))} if bytes.starts_with(b"%PDF-")),
 	);
 
 	let disconnect = |profile: &mut Profile<'_>| {
@@ -115,8 +141,29 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 	send(&mut profile, Command::Navigate(WebNav::Reload));
 	until(&mut profile, &events, loaded);
 	send(&mut profile, Command::Mute(false));
+	let (tx, sibling) = flume::unbounded();
+	let other = Output { id: 2, events: Some(tx), ..Output::default() };
+	profile.command((2, Command::Open(other, None))).unwrap();
+	profile
+		.command((2, Command::Load(url.to_string())))
+		.unwrap();
+	until(&mut profile, &sibling, |e| matches!(e,Event::Progress(p) if p==1.0));
+	profile.command((2, eval(13, "() => 1"))).unwrap();
+	until(&mut profile, &sibling, |e| matches!(e, Event::Answer { call: 13, result: Ok(_) }));
 	send(&mut profile, eval(4, "() => confirm('continue?') && window.installed"));
 	until(&mut profile, &events, |e| matches!(e, Event::Page(WebPageEvent::Dialog { .. })));
+	// A paused renderer cannot answer a caret query. Its sibling must
+	// stay responsive before we dismiss the blocking dialog.
+	send(&mut profile, Command::Caret("return document.title;"));
+	profile
+		.command((2, eval(14, "() => document.querySelector('a').textContent")))
+		.unwrap();
+	until(
+		&mut profile,
+		&sibling,
+		|e| matches!(e,Event::Answer{call:14,result:Ok(WebAnswer::Value(Some(text)))} if text==r#""missing""#),
+	);
+	profile.command((2, Command::Close)).unwrap();
 	send(&mut profile, Command::Call(5, WebCall::Dialog { accept: true, text: None }));
 	until(
 		&mut profile,
@@ -136,14 +183,25 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 		|e| matches!(e, Event::Answer { call: 8, result: Ok(WebAnswer::Value(Some(text))) } if text == "true"),
 	);
 
-	// Chrome suppresses beforeunload prompts without trusted input.
+	// Wait for the trusted key press to land before navigating: Chrome
+	// suppresses beforeunload prompts without transient user activation.
+	send(&mut profile, Command::Focus(true));
 	send(
 		&mut profile,
-		Command::Dispatch(
-			"Input.dispatchKeyEvent",
-			json!({"type":"rawKeyDown","key":"a","code":"KeyA","windowsVirtualKeyCode":65}),
+		Command::Call(
+			15,
+			WebCall::Input(vec![crate::WebInput::Key {
+				down: true,
+				key:  "a".into(),
+				code: Some("KeyA".into()),
+				text: None,
+				mods: Default::default(),
+			}]),
 		),
 	);
+	until(&mut profile, &events, |e| {
+		matches!(e, Event::Answer { call: 15, result: Ok(WebAnswer::Done) })
+	});
 	send(
 		&mut profile,
 		eval(

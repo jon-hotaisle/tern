@@ -66,14 +66,61 @@ pub(super) struct Drive {
 	chooser:    Option<(String, i64)>,
 }
 
-/// An evaluation can depend on subsequent input or a dialog answer. Never
-/// wait on its promise on the thread that delivers those commands.
+/// Renderer work must not block the worker that delivers input, answers
+/// dialogs and acknowledges frames for every tab of this profile.
 pub(super) enum Reply {
 	Now(WebAnswer),
-	Evaluating { id: u64, find: bool },
+	Waiting { id: u64, work: Work },
 }
 
-pub(super) fn answer(value: Result<Value, String>, find: bool) -> Result<WebAnswer, String> {
+pub(super) enum Work {
+	Eval(bool),
+	Measure { rect: Option<Rect>, full: bool, scale: f64, format: ImageEncoding },
+	Capture(ImageEncoding),
+	Pdf,
+	Input { end: u64, remaining: u64 },
+}
+
+impl Work {
+	pub fn accepts(&self, first: u64, id: u64) -> bool {
+		match self {
+			Self::Input { end, .. } => (first..*end).contains(&id),
+			_ => first == id,
+		}
+	}
+
+	pub fn finish(
+		self,
+		cdp: &mut Session<'_>,
+		first: u64,
+		message: &mut Value,
+	) -> Result<Reply, String> {
+		use super::protocol::result;
+		Ok(Reply::Now(match self {
+			Self::Eval(find) => answer(result(message, "Runtime.evaluate"), find)?,
+			Self::Measure { rect, full, scale, format } => {
+				let text = evaluated(result(message, "Runtime.evaluate"))?;
+				return Drive::capture(cdp, &text, rect, full, scale, format);
+			},
+			Self::Capture(format) => image(&result(message, "Page.captureScreenshot")?, format)?,
+			Self::Pdf => WebAnswer::Pdf(decoded(&result(message, "Page.printToPDF")?, "pdf")?),
+			Self::Input { end, remaining } => {
+				result(message, "Input")?;
+				// A batch gets contiguous request ids, but acknowledgements
+				// (especially for focus changes) may arrive out of order.
+				if remaining > 1 {
+					return Ok(Reply::Waiting {
+						id:   first,
+						work: Self::Input { end, remaining: remaining - 1 },
+					});
+				}
+				WebAnswer::Done
+			},
+		}))
+	}
+}
+
+fn answer(value: Result<Value, String>, find: bool) -> Result<WebAnswer, String> {
 	let result = tagged(&evaluated(value)?)?;
 	if !find {
 		return Ok(result);
@@ -87,38 +134,55 @@ pub(super) fn answer(value: Result<Value, String>, find: bool) -> Result<WebAnsw
 	}
 }
 
-pub(super) fn call(drive: &mut Drive, cdp: &mut Session<'_>, op: WebCall) -> Result<Reply, String> {
-	drive.start(cdp)?;
+pub(super) fn call(
+	drive: &mut Drive,
+	cdp: &mut Session<'_>,
+	op: WebCall,
+	world: Option<&str>,
+) -> Result<Reply, String> {
+	if !matches!(op, WebCall::Capture { .. } | WebCall::Pdf | WebCall::Input(_) | WebCall::Edit(_)) {
+		drive.start(cdp)?;
+	}
 	match op {
 		WebCall::Find { text, backwards } => {
 			let args = json!([text, backwards]).to_string();
 			let id = drive.eval(cdp, FIND_SCRIPT, args, WebWorld::Isolated, None)?;
-			return Ok(Reply::Evaluating { id, find: true });
+			return Ok(Reply::Waiting { id, work: Work::Eval(true) });
 		},
 		WebCall::Eval { function, args, world, frame } => {
 			let id = drive.eval(cdp, &function, args, world, frame.as_deref())?;
-			return Ok(Reply::Evaluating { id, find: false });
+			return Ok(Reply::Waiting { id, work: Work::Eval(false) });
 		},
 		WebCall::Capture { rect, full, scale, format } => {
-			return drive
-				.capture(cdp, rect, full, scale, format)
-				.map(Reply::Now);
+			if !(scale.is_finite() && scale > 0.0) {
+				return Err(format!("capture: the scale must be positive, not {scale}"));
+			}
+			let context =
+				world.ok_or_else(|| stencil_i18n::tr!("web_error.not_loaded").into_owned())?;
+			let measure = format!(
+				"[innerWidth, innerHeight, devicePixelRatio, scrollX, scrollY].join() + ',' + {EXTENT}"
+			);
+			let id = cdp.post(
+				"Runtime.evaluate",
+				json!({"expression":measure,"uniqueContextId":context,"returnByValue":true}),
+			)?;
+			return Ok(Reply::Waiting { id, work: Work::Measure { rect, full, scale, format } });
 		},
 		WebCall::Pdf => {
-			let answer = cdp.send("Page.printToPDF", json!({ "printBackground": true }))?;
-			return Ok(Reply::Now(WebAnswer::Pdf(decoded(&answer, "pdf")?)));
+			let id = cdp.post("Page.printToPDF", json!({ "printBackground": true }))?;
+			return Ok(Reply::Waiting { id, work: Work::Pdf });
 		},
 		WebCall::Input(steps) => {
 			if !steps.is_empty() {
-				with_focus(cdp, |cdp| {
+				return with_focus(cdp, |cdp| {
 					for step in steps {
 						drive.play(cdp, step)?;
 					}
 					Ok(())
-				})?;
+				});
 			}
 		},
-		WebCall::Edit(edit) => with_focus(cdp, |cdp| edit_selection(cdp, edit))?,
+		WebCall::Edit(edit) => return with_focus(cdp, |cdp| edit_selection(cdp, edit)),
 		WebCall::Cookies => {
 			// On the page session Storage uses this target's storage partition.
 			let mut answer = cdp.send("Storage.getCookies", json!({}))?;
@@ -149,7 +213,8 @@ pub(super) fn call(drive: &mut Drive, cdp: &mut Session<'_>, op: WebCall) -> Res
 			drive.settings.scripts = scripts;
 		},
 		WebCall::Agent(agent) => {
-			set_agent(cdp, agent.as_deref().unwrap_or_default())?;
+			cdp.client
+				.set_agent(&cdp.target.session, agent.as_deref())?;
 			drive.settings.agent = agent;
 		},
 		WebCall::Appearance(dark) => {
@@ -251,7 +316,6 @@ impl Drive {
 					.clone_into(&mut self.main);
 				frame_urls(root, &mut self.urls);
 				cdp.send("Network.enable", json!({}))?;
-				cdp.send("Page.setInterceptFileChooserDialog", json!({ "enabled": true }))?;
 				cdp.send("Runtime.addBinding", json!({ "name": BINDING }))?;
 				let handlers = HANDLERS
 					.replace("__BINDING__", BINDING)
@@ -261,7 +325,7 @@ impl Drive {
 				register(cdp, handlers, WebWorld::Isolated, true)?;
 				let settings = &self.settings;
 				if let Some(agent) = &settings.agent {
-					set_agent(cdp, agent)?;
+					cdp.client.set_agent(&cdp.target.session, Some(agent))?;
 				}
 				if settings.dark.is_some() || settings.media.is_some() {
 					emulate(cdp, settings.dark, settings.media.as_deref())?;
@@ -363,7 +427,7 @@ impl Drive {
 				});
 			},
 			"Page.javascriptDialogClosed" => self.dialog = None,
-			"Page.fileChooserOpened" => {
+			"Page.fileChooserOpened" if self.dialogs => {
 				self.chooser =
 					Some((params["frameId"].as_str()?.to_owned(), params["backendNodeId"].as_i64()?));
 				return Some(WebPageEvent::Chooser {
@@ -484,21 +548,13 @@ impl Drive {
 	}
 
 	fn capture(
-		&self,
 		cdp: &mut Session<'_>,
+		text: &str,
 		rect: Option<Rect>,
 		full: bool,
 		scale: f64,
 		format: ImageEncoding,
-	) -> Result<WebAnswer, String> {
-		if !(scale.is_finite() && scale > 0.0) {
-			return Err(format!("capture: the scale must be positive, not {scale}"));
-		}
-		let measure = format!(
-			"[innerWidth, innerHeight, devicePixelRatio, scrollX, scrollY].join() + ',' + {EXTENT}"
-		);
-		let params = self.eval_params(cdp, measure, WebWorld::Isolated, None)?;
-		let text = evaluated(cdp.send("Runtime.evaluate", params))?;
+	) -> Result<Reply, String> {
 		let mut metrics = [0.0; 7];
 		let mut fields = text.split(',');
 		for metric in &mut metrics {
@@ -517,7 +573,8 @@ impl Drive {
 				params["quality"] = json!(quality.clamp(1, 100));
 			},
 		}
-		image(&cdp.send("Page.captureScreenshot", params)?, format)
+		let id = cdp.post("Page.captureScreenshot", params)?;
+		Ok(Reply::Waiting { id, work: Work::Capture(format) })
 	}
 
 	fn play(&mut self, cdp: &mut Session<'_>, step: WebInput) -> Result<(), String> {
@@ -561,7 +618,7 @@ impl Drive {
 				("Input.insertText", params)
 			},
 		};
-		cdp.send(method, params)?;
+		cdp.post(method, params)?;
 		self.buttons = buttons;
 		Ok(())
 	}
@@ -628,11 +685,6 @@ fn register(
 	}
 }
 
-fn set_agent(cdp: &mut Session<'_>, agent: &str) -> Result<(), String> {
-	cdp.send("Emulation.setUserAgentOverride", json!({ "userAgent": agent }))?;
-	Ok(())
-}
-
 fn set_insecure(cdp: &mut Session<'_>, ignore: bool) -> Result<(), String> {
 	// The page session's Security handler answers only for its own
 	// WebContents. Never send this to the browser endpoint.
@@ -656,23 +708,20 @@ fn emulate(cdp: &mut Session<'_>, dark: Option<bool>, media: Option<&str>) -> Re
 fn with_focus(
 	cdp: &mut Session<'_>,
 	play: impl FnOnce(&mut Session<'_>) -> Result<(), String>,
-) -> Result<(), String> {
-	if cdp.focused() {
-		return play(cdp);
-	}
+) -> Result<Reply, String> {
+	let id = cdp.next_id();
+	let focus = !cdp.focused();
 	let method = "Emulation.setFocusEmulationEnabled";
-	let result = cdp
-		.send(method, json!({ "enabled": true }))
-		.and_then(|_| play(cdp));
-	let restore = json!({ "enabled": false });
-	if result.is_err() {
-		// A dialog may have interrupted the call. Waiting for the renderer
-		// would keep the worker from reporting it and receiving an answer.
-		cdp.post(method, restore)?;
-	} else {
-		cdp.send(method, restore)?;
+	if focus {
+		cdp.post(method, json!({"enabled":true}))?;
 	}
-	result
+	let result = play(cdp);
+	if focus {
+		cdp.post(method, json!({"enabled":false}))?;
+	}
+	result?;
+	let end = cdp.next_id();
+	Ok(Reply::Waiting { id, work: Work::Input { end, remaining: end - id } })
 }
 
 /// On macOS the embedding application normally supplies the editing commands
@@ -690,8 +739,8 @@ fn edit_selection(cdp: &mut Session<'_>, edit: WebEdit) -> Result<(), String> {
 	let mods = Modifiers { primary: true, shift: edit == WebEdit::Redo, ..Modifiers::default() };
 	let mut down = key_event(true, key, None, None, mods);
 	down["commands"] = json!([command]);
-	cdp.send("Input.dispatchKeyEvent", down)?;
-	cdp.send("Input.dispatchKeyEvent", key_event(false, key, None, None, mods))?;
+	cdp.post("Input.dispatchKeyEvent", down)?;
+	cdp.post("Input.dispatchKeyEvent", key_event(false, key, None, None, mods))?;
 	Ok(())
 }
 

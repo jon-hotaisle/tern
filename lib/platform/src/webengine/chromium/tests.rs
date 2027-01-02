@@ -13,7 +13,7 @@ use super::{
 	protocol::{Client, Stream},
 };
 use crate::{
-	ImageEncoding, WebAnswer, WebCall, WebViewSnapshot,
+	WebCall, WebViewSnapshot,
 	webengine::engine::{Input, WheelStep},
 };
 
@@ -104,13 +104,115 @@ fn scroll(cdp: &mut Session<'_>, delta: f64) {
 	cdp.send(method, params).unwrap();
 }
 
+fn click(cdp: &mut Session<'_>, x: u32, y: u32) {
+	cdp.send("Input.dispatchMouseEvent", json!({"type":"mouseMoved","x":x,"y":y}))
+		.unwrap();
+	for ty in ["mousePressed", "mouseReleased"] {
+		cdp.send(
+			"Input.dispatchMouseEvent",
+			json!({"type":ty,"x":x,"y":y,"button":"left","clickCount":1}),
+		)
+		.unwrap();
+	}
+}
+
+#[test]
+#[ignore = "downloads Chrome for Testing on first use"]
+fn real_chrome_paints_form_pickers_and_intercepts_undriven_uploads() {
+	let dir = tempfile::tempdir().unwrap();
+	let cache = std::env::var_os("STENCIL_TEST_CHROME_CACHE")
+		.map_or_else(|| dir.path().join("cache"), std::path::PathBuf::from);
+	let (exe, _lease) = install::install_in(&cache).unwrap();
+	let mut chrome = Client::new(&exe, &dir.path().join("profile"), None, false).unwrap();
+	let target = chrome.open(None).unwrap();
+	let mut cdp = Session { client: &mut chrome, target: &target, focused: true };
+	let layout = (400, 400, 2.0);
+	cdp.size(layout).unwrap();
+	let mut stream = cdp.present(true).unwrap();
+	for (kind, control) in [
+		("select", "<select><option>One</option><option>Two</option><option>Three</option></select>"),
+		("color", "<input type=color>"),
+		("date", "<input type=date>"),
+		("file", "<input type=file multiple>"),
+	] {
+		let page = dir.path().join(format!("{kind}.html"));
+		fs::write(
+			&page,
+			format!(
+				"<!doctype html><style>body{{background:#333;margin:0}}input,select{{font-size:18px;\
+				 width:180px;height:45px}}</style>{control}"
+			),
+		)
+		.unwrap();
+		cdp.send("Page.navigate", json!({"url":url::Url::from_file_path(&page).unwrap().as_str()}))
+			.unwrap();
+		until(&mut cdp, "Page.loadEventFired", |cdp, _| {
+			cdp.eval("return location.pathname;")
+				.unwrap()
+				.as_str()
+				.unwrap()
+				.ends_with(&format!("{kind}.html"))
+		});
+		click(&mut cdp, if kind == "date" { 166 } else { 55 }, 21);
+		match kind {
+			"select" => {
+				until_frame(&mut cdp, layout, &mut stream, |image| {
+					let offset = (image.width as usize * 166 + 184) * 4;
+					image.rgba[offset] > 190
+				});
+				click(&mut cdp, 54, 82);
+				assert_eq!(
+					cdp.eval("return document.querySelector('select').value;")
+						.unwrap(),
+					"Two"
+				);
+			},
+			"file" => {
+				until(&mut cdp, "Page.fileChooserOpened", |cdp, p| {
+					assert_eq!(p["mode"], "selectMultiple");
+					cdp.send(
+						"DOM.setFileInputFiles",
+						json!({"backendNodeId":p["backendNodeId"],"files":[page]}),
+					)
+					.unwrap();
+					true
+				});
+				assert_eq!(
+					cdp.eval("return document.querySelector('input').files[0].name;")
+						.unwrap(),
+					"file.html"
+				);
+			},
+			_ => {
+				until(&mut cdp, "Runtime.bindingCalled", |_, p| {
+					p["name"] == "__stencilView" && p["payload"] == r#"{"picker":true}"#
+				});
+				let mut result = cdp
+					.send("Page.captureScreenshot", json!({"format":"jpeg","quality":94}))
+					.unwrap();
+				let image = super::protocol::Screencast::picker(&mut result, layout)
+					.unwrap()
+					.decode()
+					.unwrap();
+				assert!(
+					image.rgba[image.width as usize * 4 * 120..]
+						.iter()
+						.step_by(4)
+						.any(|&red| red > 190),
+					"{kind} picker must paint below the field"
+				);
+			},
+		}
+	}
+}
+
 #[test]
 #[ignore = "downloads Chrome for Testing on first use"]
 fn real_chrome_renders_receives_input_inspects_and_isolates_profiles() {
 	let dir = tempfile::tempdir().unwrap();
 	let cache = std::env::var_os("STENCIL_TEST_CHROME_CACHE")
 		.map_or_else(|| dir.path().join("cache"), std::path::PathBuf::from);
-	let exe = install::install_in(&cache).unwrap();
+	let (exe, _lease) = install::install_in(&cache).unwrap();
 	let page = dir.path().join("page.html");
 	fs::write(
 		&page,
@@ -148,14 +250,15 @@ fn real_chrome_renders_receives_input_inspects_and_isolates_profiles() {
 			.unwrap(),
 		json!(["Renderer", "typed"])
 	);
-	let shot = drive::call(&mut drive, &mut cdp, WebCall::Capture {
-		rect:   None,
-		full:   false,
-		scale:  1.0,
-		format: ImageEncoding::Png,
-	})
-	.unwrap();
-	assert!(matches!(shot, drive::Reply::Now(WebAnswer::Image { width: 640, height: 360, .. })));
+	let desktop = "return navigator.userAgent.includes(' Chrome/') && \
+	               navigator.userAgentData.platform === 'macOS' && \
+	               navigator.userAgentData.brands.some(b => b.brand === 'Chromium' && \
+	               navigator.userAgent.includes(' Chrome/' + b.version + '.'));";
+	assert_eq!(cdp.eval(desktop).unwrap(), true);
+	drive::call(&mut drive, &mut cdp, WebCall::Agent(Some("Fixture".into())), None).unwrap();
+	assert_eq!(cdp.eval("return navigator.userAgent;").unwrap(), "Fixture");
+	drive::call(&mut drive, &mut cdp, WebCall::Agent(None), None).unwrap();
+	assert_eq!(cdp.eval(desktop).unwrap(), true);
 	for delta in [800.0, -800.0] {
 		scroll(&mut cdp, delta);
 		until(&mut cdp, "Runtime.bindingCalled", |_, p| {

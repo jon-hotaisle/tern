@@ -15,6 +15,7 @@ mod worker;
 
 use std::{
 	cell::{Cell, RefCell},
+	path::PathBuf,
 	rc::{Rc, Weak},
 	sync::{
 		Arc,
@@ -58,12 +59,16 @@ fn setup(stage: Option<WebSetup>) {
 }
 
 type CaretReply = Box<dyn FnOnce(Option<String>)>;
+pub type Chosen = Box<dyn FnOnce(Vec<PathBuf>)>;
+pub type ChooseFiles = Box<dyn Fn(bool, bool, Chosen)>;
 struct View {
-	waiting: Cell<bool>,
-	report:  Report,
-	sink:    Sink,
-	cursor:  Box<dyn Fn(Cursor)>,
-	caret:   RefCell<Option<CaretReply>>,
+	waiting:  Cell<bool>,
+	report:   Report,
+	sink:     Sink,
+	cursor:   Box<dyn Fn(Cursor)>,
+	caret:    RefCell<Option<CaretReply>>,
+	choose:   ChooseFiles,
+	requests: Option<flume::WeakSender<Request>>,
 }
 
 #[derive(Clone, Default)]
@@ -81,6 +86,32 @@ impl Output {
 			if let Some(view) = PAGES.with_borrow(|pages| pages.get(&id).and_then(Weak::upgrade)) {
 				f(&view);
 			}
+		});
+	}
+
+	fn caret(&self, value: Option<String>) {
+		self.post(move |view| {
+			if let Some(then) = view.caret.take() {
+				then(value);
+			}
+		});
+	}
+
+	fn choose(&self, session: String, request: u64, multiple: bool, directories: bool) {
+		let id = self.id;
+		self.post(move |view| {
+			let Some(tx) = view.requests.clone() else {
+				return;
+			};
+			(view.choose)(
+				multiple,
+				directories,
+				Box::new(move |paths| {
+					if let Some(tx) = tx.upgrade() {
+						let _ = tx.send((id, Command::Chosen { session, request, paths }));
+					}
+				}),
+			);
 		});
 	}
 
@@ -111,10 +142,11 @@ impl Page {
 		report: Report,
 		sink: Sink,
 		cursor: impl Fn(Cursor) + 'static,
+		choose: ChooseFiles,
 	) -> Self {
 		let id = NEXT.fetch_add(1, Ordering::Relaxed);
 		let requests = worker::connect(id, store, family, proxy);
-		Self::attach(id, requests, None, report, sink, cursor)
+		Self::attach(id, requests, None, report, sink, cursor, choose)
 	}
 
 	fn attach(
@@ -124,6 +156,7 @@ impl Page {
 		report: Report,
 		sink: Sink,
 		cursor: impl Fn(Cursor) + 'static,
+		choose: ChooseFiles,
 	) -> Self {
 		let view = Rc::new(View {
 			waiting: Cell::new(true),
@@ -131,6 +164,8 @@ impl Page {
 			sink,
 			cursor: Box::new(cursor),
 			caret: RefCell::default(),
+			choose,
+			requests: requests.as_ref().ok().map(flume::Sender::downgrade),
 		});
 		PAGES.with_borrow_mut(|pages| pages.insert(id, Rc::downgrade(&view)));
 		let output = Output { id, ..Output::default() };
@@ -148,13 +183,15 @@ impl Page {
 		let (command, why) = match &self.requests {
 			Ok(tx) => match tx.send((self.output.id, command)) {
 				Ok(()) => return,
-				Err(flume::SendError((_, command))) => (command, "Chromium is unavailable"),
+				Err(flume::SendError((_, command))) => {
+					(command, stencil_i18n::tr!("webview.chromium_unavailable").into_owned())
+				},
 			},
-			Err(why) => (command, why.as_str()),
+			Err(why) => (command, why.clone()),
 		};
 		match command {
 			Command::Open(_, Some(_)) | Command::Load(_) | Command::Navigate(_) => {
-				self.output.report(WebViewEvent::Failed(why.to_owned()));
+				self.output.report(WebViewEvent::Failed(why));
 			},
 			Command::Caret(_) => {
 				if let Some(then) = self.view.caret.take() {
@@ -220,7 +257,7 @@ impl Page {
 			Ok(tx) => tx
 				.send((self.output.id, Command::Call(call, op)))
 				.err()
-				.map(|_| Err("Chromium is unavailable".into())),
+				.map(|_| Err(stencil_i18n::tr!("webview.chromium_unavailable").into_owned())),
 			Err(why) => Some(Err(why.clone())),
 		}
 	}
@@ -240,7 +277,13 @@ pub struct Inspected {
 	requests: Result<flume::Sender<Request>, String>,
 }
 impl Inspected {
-	pub fn page(self, report: Report, sink: Sink, cursor: impl Fn(Cursor) + 'static) -> Page {
+	pub fn page(
+		self,
+		report: Report,
+		sink: Sink,
+		cursor: impl Fn(Cursor) + 'static,
+		choose: ChooseFiles,
+	) -> Page {
 		Page::attach(
 			NEXT.fetch_add(1, Ordering::Relaxed),
 			self.requests,
@@ -248,6 +291,7 @@ impl Inspected {
 			report,
 			sink,
 			cursor,
+			choose,
 		)
 	}
 }
