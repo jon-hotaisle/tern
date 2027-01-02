@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Browser blocks
+
+- **Rendering engine**: choose WebKit or Chromium per profile in Settings › General › Browser on macOS; Chromium opens Chrome DevTools in a separate window
+
 ## 1.1.0
 
 ### Added

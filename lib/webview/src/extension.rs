@@ -256,8 +256,8 @@ impl WebViews {
 			if queued.is_empty() {
 				return;
 			}
-			for (node, call, op) in queued {
-				let answered = match self.views.id_of(node) {
+			for (node, call, needs, op) in queued {
+				let answered = match self.views.id_of(node, needs) {
 					Some(id) => {
 						let answer = host.webview_call(id, call, op);
 						if answer.is_none() {
@@ -406,7 +406,8 @@ impl WebViews {
 			return Err(stencil_i18n::tr!("error.headless").into_owned());
 		};
 		let node = crate::commands::web_target(cx.doc.ui(), &selector)?;
-		let Some(id) = self.views.id_of(node) else {
+		let needs = cx.doc.ui().web_slot(node).map(|s| s.needs);
+		let Some(id) = self.views.id_of(node, needs) else {
 			return Err(stencil_i18n::tr!(
 				"error.selector_has_no_page",
 				selector = format!("{selector:?}"),
@@ -472,7 +473,7 @@ fn answer_headless(doc: &mut Lent<'_>) -> bool {
 		return false;
 	};
 	let calls = calls.take(&[]);
-	for &(node, call, _) in &calls {
+	for &(node, call, ..) in &calls {
 		let result = Err(stencil_i18n::tr!("error.headless").into_owned());
 		app.web_report(node, WebReport::Answer { call, result });
 	}

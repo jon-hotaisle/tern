@@ -201,6 +201,12 @@ impl Ring {
 struct Driven {
 	/// The block.
 	block:    u64,
+	/// Pages to reset on release, including tabs no longer selected.
+	pages:    Vec<NodeId>,
+	/// A different engine may not enforce the current automation policy.
+	/// Keep this one until release, including across page remounts.
+	#[cfg(target_os = "macos")]
+	engine:   stencil_webview::WebNeeds,
 	/// The settings ops sent (op name, the op), the last of each kind, in
 	/// the order sent.
 	settings: Vec<(String, Json)>,
@@ -353,6 +359,15 @@ impl Automation {
 		self.blocks.iter().any(|d| d.block == block)
 	}
 
+	#[cfg(target_os = "macos")]
+	pub(super) fn engine(&self, block: u64) -> Option<stencil_webview::WebNeeds> {
+		self
+			.blocks
+			.iter()
+			.find(|d| d.block == block)
+			.map(|d| d.engine)
+	}
+
 	/// Whether scripts drive block `block` and are at work on it at
 	/// document time `now`: an op on it in flight, or one that came or was
 	/// answered in the last [`BUSY_MS`].
@@ -443,15 +458,16 @@ pub fn report(app: &mut Tern, node: NodeId, report: WebReport) {
 			let Some(driven) = app.automation.blocks.iter_mut().find(|d| d.block == block) else {
 				return;
 			};
+			driven.track(node);
 			driven.opened = true;
 			let settings: Vec<Json> = driven.settings.iter().map(|(_, op)| op.clone()).collect();
 			let web = &mut app.automation.web;
-			let mut own = vec![web.call(node, WebCall::Dialogs(true))];
+			let mut own = vec![web.call(&app.ui, node, WebCall::Dialogs(true))];
 			own.extend(
 				settings
 					.iter()
 					.filter_map(|op| webcall::parse_call(op).ok())
-					.map(|op| web.call(node, op)),
+					.map(|op| web.call(&app.ui, node, op)),
 			);
 			app.automation
 				.waiting
@@ -787,7 +803,7 @@ fn snapshot(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> 
 	{
 		return Err(Fail::invalid(tr!("stage.automation.snapshot_root_is_a_ref_or")));
 	}
-	let id = app.automation.web.call(target.node, dom_call(op));
+	let id = app.automation.web.call(&app.ui, target.node, dom_call(op));
 	app.automation
 		.waiting
 		.insert(id, Waiting::Read { to: target.to.clone(), block: target.block });
@@ -802,7 +818,7 @@ fn pick(app: &mut Tern, target: &Target<'_>) {
 	let id = app
 		.automation
 		.web
-		.call(target.node, dom_call(&json!({ "op": "pick" })));
+		.call(&app.ui, target.node, dom_call(&json!({ "op": "pick" })));
 	app.automation
 		.waiting
 		.insert(id, Waiting::Read { to: target.to.clone(), block: target.block });
@@ -841,7 +857,7 @@ fn act(app: &mut Tern, target: &Target<'_>, op: &Json) -> Result<(), Fail> {
 		}
 	}
 	driven(app, target.block, target.node);
-	let id = app.automation.web.call(target.node, dom_call(op));
+	let id = app.automation.web.call(&app.ui, target.node, dom_call(op));
 	app.automation.waiting.insert(id, Waiting::Act {
 		to:    target.to.clone(),
 		block: target.block,
@@ -990,7 +1006,7 @@ fn action_steps(op: &Json, point: &Json) -> Result<VecDeque<WebCall>, Fail> {
 /// Queues the next native action step.
 fn step(app: &mut Tern, to: To, block: u64, node: NodeId, mut calls: VecDeque<WebCall>) {
 	if let Some(call) = calls.pop_front() {
-		let id = app.automation.web.call(node, call);
+		let id = app.automation.web.call(&app.ui, node, call);
 		app.automation
 			.waiting
 			.insert(id, Waiting::Steps { to, block, node, calls });
@@ -1107,7 +1123,7 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 		app.render();
 		return Err(Fail::new("failed", tr!("stage.automation.the_browser_block_did_not_mount")));
 	};
-	let mut driven = Driven::new(block);
+	let mut driven = Driven::new(block, &app.ui, node);
 	if !show {
 		// No picture in picture keeps its page size: the block does.
 		driven.size = Some(natural);
@@ -1116,7 +1132,10 @@ fn open(app: &mut Tern, to: &To, op: &Json) -> Result<(), Fail> {
 	// At work on it, a shown one shows wherever the user looks
 	// (`super::pip`'s guests); a parked one stays in the deck.
 	touch(app, block);
-	let arm = app.automation.web.call(node, WebCall::Dialogs(true));
+	let arm = app
+		.automation
+		.web
+		.call(&app.ui, node, WebCall::Dialogs(true));
 	app.automation.waiting.insert(arm, Waiting::Arm { block });
 	let timer = app.ui.after_for(root, OPEN_MS, move |doc| {
 		super::defer(doc, move |app| open_timed_out(app, block));
@@ -1208,24 +1227,42 @@ fn block_of_node(app: &Tern, node: NodeId) -> Option<u64> {
 /// op (its page reports dialogs from then on).
 fn driven(app: &mut Tern, block: u64, node: NodeId) -> &mut Driven {
 	if let Some(at) = app.automation.blocks.iter().position(|d| d.block == block) {
-		return &mut app.automation.blocks[at];
+		let driven = &mut app.automation.blocks[at];
+		driven.track(node);
+		return driven;
 	}
 	// A block the user opened: its page is most likely showing.
 	let opened = app.ui.web_slot(node).is_some_and(|s| !s.url.is_empty());
-	let own = app.automation.web.call(node, WebCall::Dialogs(true));
+	let own = app
+		.automation
+		.web
+		.call(&app.ui, node, WebCall::Dialogs(true));
 	app.automation.waiting.insert(own, Waiting::Own { block });
-	app.automation
-		.blocks
-		.push(Driven { opened, adopted: true, ..Driven::new(block) });
+	app.automation.blocks.push(Driven {
+		opened,
+		adopted: true,
+		..Driven::new(block, &app.ui, node)
+	});
 	let at = app.automation.blocks.len() - 1;
 	&mut app.automation.blocks[at]
 }
 
 impl Driven {
+	fn track(&mut self, node: NodeId) {
+		if !self.pages.contains(&node) {
+			self.pages.push(node);
+		}
+	}
+
 	/// Block `block`, opened by scripts and driven from now on.
-	const fn new(block: u64) -> Self {
+	fn new(block: u64, doc: &Document, node: NodeId) -> Self {
+		#[cfg(not(target_os = "macos"))]
+		let _ = doc;
 		Self {
 			block,
+			pages: vec![node],
+			#[cfg(target_os = "macos")]
+			engine: doc.web_slot(node).expect("a mounted browser page").needs,
 			settings: Vec::new(),
 			policy: Policy::Default,
 			dialog: false,
@@ -1327,6 +1364,7 @@ pub fn keep_live(app: &mut Tern) {
 			}
 		}
 		let size = natural.or(driven.size).unwrap_or(DEFAULT_SIZE);
+		driven.track(node);
 		ui.set_web_offstage(node, Some(size));
 	}
 }
@@ -1465,9 +1503,17 @@ fn release(app: &mut Tern, block: u64, node: NodeId) -> Json {
 			.filter_map(|(name, _)| default_setting(name)),
 	);
 	calls.push(WebCall::Dialogs(false));
-	for call in calls {
-		let id = app.automation.web.call(node, call);
-		app.automation.waiting.insert(id, Waiting::Own { block });
+	for page in driven.pages {
+		if app.ui.web_slot(page).is_none() {
+			continue;
+		}
+		for call in &calls {
+			let id = app.automation.web.call(&app.ui, page, call.clone());
+			app.automation.waiting.insert(id, Waiting::Own { block });
+		}
+		if page != node {
+			app.ui.set_web_offstage(page, None);
+		}
 	}
 	app.ui.set_web_offstage(node, None);
 	// Undriven, it shows only in its own tab again.
@@ -1619,7 +1665,7 @@ fn remember(driven: &mut Driven, name: &str, op: &Json) {
 /// the page answers; `held`: it answers a held dialog or chooser, held
 /// again if the page refuses it.
 fn send(app: &mut Tern, target: &Target<'_>, name: &str, web: WebCall, held: Option<Held>) {
-	let id = app.automation.web.call(target.node, web);
+	let id = app.automation.web.call(&app.ui, target.node, web);
 	let waiting =
 		Waiting::Relay { to: target.to.clone(), block: target.block, eval: name == "eval", held };
 	app.automation.waiting.insert(id, waiting);
@@ -1710,7 +1756,7 @@ fn page_report(app: &mut Tern, block: u64, node: NodeId, event: &WebPageEvent) {
 	};
 	driven.ring.push(json);
 	if let Some(answer) = answer {
-		let id = app.automation.web.call(node, answer);
+		let id = app.automation.web.call(&app.ui, node, answer);
 		app.automation.waiting.insert(id, Waiting::Own { block });
 	}
 }

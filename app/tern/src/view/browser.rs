@@ -75,7 +75,9 @@ use stencil_ui::{
 };
 #[cfg(native)]
 use stencil_webview::WebProxyProtocol;
-use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy};
+use stencil_webview::{
+	WebDocument as _, WebEvent, WebInspector, WebNav, WebNeeds, WebProfile, WebProxy,
+};
 use stencil_window::grammar::Grammar;
 use tern_icons::Icon;
 
@@ -508,7 +510,11 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 		let id = cx.pane.id;
 		let tabs = cx.pane.tabs().expect("a browser block");
 		let ui = cx.ui;
-		let view = mount(ui, cx.slots.body, id, tabs);
+		#[cfg(target_os = "macos")]
+		let needs = engine(&cx.session.settings, &tabs.shown().profile);
+		#[cfg(not(target_os = "macos"))]
+		let needs = WebNeeds::Basic;
+		let view = mount(ui, cx.slots.body, id, tabs, needs);
 		let close = ui!(retain ui, view.toolbar() =>
 			<button class="icon-btn kit-web-btn" title={Command::ClosePane.title()} aria-label={tr!("stage.stage.close_block")}><i:x/></button>
 		);
@@ -528,6 +534,23 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 	phone:   None,
 };
 
+/// The browser block's website data store selects the engine for all its
+/// tabs. Only a named profile can override the window's choice.
+#[cfg(target_os = "macos")]
+fn engine(settings: &crate::settings::Settings, profile: &WebProfile) -> WebNeeds {
+	use crate::settings::BrowserEngine;
+
+	let choice = match profile {
+		WebProfile::Named(name) => settings.browser_profile_engines.get(name).copied(),
+		WebProfile::Default | WebProfile::Private => None,
+	};
+	match choice.unwrap_or(settings.browser_engine) {
+		BrowserEngine::Automatic => WebNeeds::Basic,
+		BrowserEngine::WebKit => WebNeeds::WebKit,
+		BrowserEngine::Chromium => WebNeeds::Chromium,
+	}
+}
+
 /// Brings browser block `id`'s pages to its tabs. They follow the session
 /// out of sight too: a page pointed elsewhere in a tab not shown, or a PiP
 /// not placed, still loads.
@@ -545,8 +568,17 @@ fn sync_page(app: &mut Tern, id: u64) {
 	// Its host's files and `localhost` load from there.
 	#[cfg(native)]
 	let served = super::file::served::addresses(session, id);
+	#[cfg(target_os = "macos")]
+	let needs = app
+		.automation
+		.engine(id)
+		.unwrap_or_else(|| engine(&session.settings, &tabs.shown().profile));
+	#[cfg(target_os = "macos")]
+	ui.toggle_class(web.toolbar(), "bw-chromium", needs == WebNeeds::Chromium);
 	sync_source(ui, web, id, session.page_file(id).is_some());
 	web.with(ui, |ui, view| {
+		#[cfg(target_os = "macos")]
+		view.set_needs(ui, needs);
 		view.show(ui, tabs);
 		// The phone's address capsule names the shown page's site.
 		if let Some(fld) = ui.parent(view.field()) {
@@ -613,8 +645,8 @@ fn dropped_link(data: &DragData) -> Option<url::Url> {
 }
 
 /// Mounts browser block `id`'s view showing `tabs` into its pane body.
-fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
-	let view = BrowserView::mount(ui, body, tabs.clone());
+fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs, needs: WebNeeds) -> Browser {
+	let view = BrowserView::mount_with_needs(ui, body, tabs.clone(), needs);
 	ui.attach_component_sheets(view.root(), BROWSER_HOST, &[super::stage::STAGE, PHONE]);
 	#[cfg(target_os = "macos")]
 	super::webext::dress(ui, view);
@@ -953,6 +985,11 @@ pub fn warm_link(app: &mut Tern, id: u64, url: &str) {
 		return;
 	};
 	let profile = app.session.new_page_profile(&pane.dir.path, host);
+	// Warming goes through the default engine only.
+	#[cfg(target_os = "macos")]
+	if engine(&app.session.settings, &profile) != WebNeeds::Basic {
+		return;
+	}
 	app.ui.warm_web(&profile, url);
 }
 
@@ -1333,11 +1370,21 @@ const fn sheet_covers(_: &Tern) -> bool {
 	false
 }
 
-/// Whether browser trackpad pinch pass-through is active for this process and
-/// settings: requires both the user toggle and a web engine that delivers
-/// page-level pinch input (macOS WPE WebKit).
-pub fn pinch_to_page_active(app: &Tern) -> bool {
-	app.session.settings.browser_pinch_to_page && stencil_platform::webview_pinch_to_page()
+/// Only the automatic engine can be WPE WebKit, which forwards pinches to
+/// the page. Other engines keep the block's own page zoom.
+pub(super) fn pinch_to_page_active(session: &crate::session::Session, id: u64) -> bool {
+	#[cfg(not(target_os = "macos"))]
+	let _ = id;
+	if !session.settings.browser_pinch_to_page || !stencil_platform::webview_pinch_to_page() {
+		return false;
+	}
+	#[cfg(target_os = "macos")]
+	if let Some(page) = session.pane(id).and_then(Pane::page)
+		&& engine(&session.settings, &page.profile) != WebNeeds::Basic
+	{
+		return false;
+	}
+	true
 }
 
 /// Applies Tern's policy to the web views on the stage before the window
@@ -1364,7 +1411,6 @@ pub fn sync(app: &mut Tern) {
 	let away = away(app);
 	let focus = app.session.focus_id();
 	let zoom = super::zoom::factor(app);
-	let pinch_to_page = pinch_to_page_active(app);
 	let Tern { ui, stage, session, pip, automation, .. } = app;
 	let root = stage.root();
 	for i in 0..ui.native_slots().len() {
@@ -1389,7 +1435,7 @@ pub fn sync(app: &mut Tern) {
 		let want = !overlay && !away && focus == Some(id) && ui.focused() != Some(web.field());
 		let tabs = session.pane(id).and_then(Pane::tabs);
 		let driven = automation.drives(id);
-		let pass_pinch = pinch_to_page
+		let pass_pinch = pinch_to_page_active(session, id)
 			&& !(session.is_pip(id) && !pip.expanded_is(id))
 			&& session.workplane_of(id).is_none();
 		web.with(ui, |ui, view| {
@@ -1556,6 +1602,73 @@ mod tests {
 			let data = DragData { text: Some(text.to_owned()), ..Default::default() };
 			assert_eq!(dropped_link(&data), None, "{text}");
 		}
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn browser_engine_switches_keep_background_addresses_and_respect_profile_overrides() {
+		use crate::settings::BrowserEngine;
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let id = app.session.new_browser("https://a.example/", Where::Tab);
+		assert!(app.session.open_web_tab(id, "https://b.example/", 0));
+		let other = app.session.new_browser("https://c.example/", Where::Beside);
+		app.render();
+		let block = web(&app, id).expect("the first block");
+		let first = block
+			.view(&app.ui)
+			.unwrap()
+			.pages()
+			.next()
+			.expect("background tab")
+			.1;
+		let second = block.page(&app.ui).expect("foreground tab");
+		let third = web(&app, other).unwrap().page(&app.ui).unwrap();
+		let landed = "https://a.example/redirected#section";
+		stencil_webview::deliver(&mut app.ui, first, WebEvent::Url(landed.into()));
+		app.drain_deferred();
+		let check = |app: &Tern, left, right| {
+			for (node, url, needs) in [
+				(first, landed, left),
+				(second, "https://b.example/", left),
+				(third, "https://c.example/", right),
+			] {
+				let slot = app.ui.web_slot(node).expect("tab still mounted");
+				assert_eq!((slot.url.as_str(), slot.needs), (url, needs));
+			}
+			assert_eq!(block.page(&app.ui), Some(second));
+		};
+		check(&app, WebNeeds::Basic, WebNeeds::Basic);
+		super::super::webdata::new_profile(&mut app, id, "Work");
+		let lua = mlua::Lua::new();
+		let restrict = serde_json::json!({"op":"allow", "block":id, "hosts":["b.example"]});
+		super::super::automation::call(&mut app, &lua, 1, &restrict);
+		app.session.settings.browser_engine = BrowserEngine::Chromium;
+		app.render();
+		check(&app, WebNeeds::Basic, WebNeeds::Chromium);
+		let release = serde_json::json!({"op":"release", "block":id});
+		super::super::automation::call(&mut app, &lua, 2, &release);
+		check(&app, WebNeeds::Chromium, WebNeeds::Chromium);
+		for (choice, needs) in
+			[(BrowserEngine::WebKit, WebNeeds::WebKit), (BrowserEngine::Automatic, WebNeeds::Basic)]
+		{
+			app.session
+				.settings
+				.browser_profile_engines
+				.insert("Work".into(), choice);
+			app.render();
+			check(&app, needs, WebNeeds::Chromium);
+		}
+		super::super::webdata::delete_profile(&mut app, "Work");
+		check(&app, WebNeeds::Chromium, WebNeeds::Chromium);
+		assert!(
+			!app
+				.session
+				.settings
+				.browser_profile_engines
+				.contains_key("Work")
+		);
 	}
 
 	#[test]
@@ -1905,7 +2018,23 @@ mod tests {
 		let drive = serde_json::json!({ "op": "dialogs", "block": id, "policy": "default" });
 		assert!(script(&mut app, &drive));
 		assert_eq!(popups(&mut app), [false, false], "nor does the tab out of sight");
+		let block = web(&app, id).unwrap();
+		let selected = app.session.pane(id).unwrap().tabs().unwrap().shown_key();
+		let (other, background) = block
+			.view(&app.ui)
+			.unwrap()
+			.pages()
+			.find(|(key, _)| *key != selected)
+			.unwrap();
+		edit_tabs(&mut app, id, TabEdit::Select(other));
+		sync(&mut app);
+		assert!(app.ui.web_slot(background).unwrap().offstage.is_some());
+		edit_tabs(&mut app, id, TabEdit::Select(selected));
+		sync(&mut app);
 		assert!(!script(&mut app, &serde_json::json!({ "op": "release", "block": id })));
 		assert_eq!(popups(&mut app), [true, true], "the pages are the user's again");
+		for (_, node) in block.view(&app.ui).unwrap().pages() {
+			assert!(app.ui.web_slot(node).unwrap().offstage.is_none());
+		}
 	}
 }
