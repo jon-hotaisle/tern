@@ -724,17 +724,13 @@ impl Default for WebViewLook {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub const LINK_PREVIEW: &str = r"(() => {
 if (window !== window.top || !document.adoptedStyleSheets) return;
-let sheet, style, active, changes, bounds, size, onRight, refresh, timer;
+let sheet, style, active, changes, bounds, size, onRight, refresh;
 function hide() {
 	if (!active) return;
 	active = null;
 	changes.disconnect();
 	changes = null;
 	refresh = null;
-	if (timer !== undefined) {
-		clearInterval(timer);
-		timer = undefined;
-	}
 	if (bounds) {
 		removeEventListener('scroll', align);
 		removeEventListener('resize', align);
@@ -758,20 +754,20 @@ function align() {
 	const box = bounds?.getBoundingClientRect();
 	// Offsets are in local CSS pixels, unlike the viewport rectangle.
 	const bottom = box?.height ? (box.bottom - innerHeight) * bounds.offsetHeight / box.height : 0;
-	style.setProperty('bottom', bottom + 'px', 'important');
+	style.setProperty('bottom', bottom + 'px');
 	const inset = box?.width ? (onRight ? box.right - innerWidth : -box.left) * bounds.offsetWidth / box.width : 0;
-	style.setProperty(onRight ? 'right' : 'left', inset + 'px', 'important');
+	style.setProperty(onRight ? 'right' : 'left', inset + 'px');
 }
 function place(event) {
 	const near = event.clientY > innerHeight - 36;
 	const right = near && event.clientX < innerWidth / 2;
 	const width = near ? '48vw' : '70vw';
-	if (style.maxWidth !== width) style.setProperty('max-width', width, 'important');
+	if (style.maxWidth !== width) style.setProperty('max-width', width);
 	if (onRight !== right) {
 		onRight = right;
-		style.setProperty(right ? 'left' : 'right', 'auto', 'important');
+		style.setProperty(right ? 'left' : 'right', 'auto');
 		align();
-		style.setProperty('border-radius', right ? '5px 0 0' : '0 5px 0 0', 'important');
+		style.setProperty('border-radius', right ? '5px 0 0' : '0 5px 0 0');
 	}
 }
 function address(link) {
@@ -807,18 +803,19 @@ function hover(event) {
 	if (!link || !link.isConnected) return;
 	const selector = freeCorner();
 	if (!selector) return;
-	if (!sheet || sheet.cssRules[0].selectorText !== selector) {
+	if (!sheet || sheet.cssRules[0].cssRules[0].selectorText !== selector) {
 		sheet = new CSSStyleSheet();
-		sheet.replaceSync(`${selector} {
-			all:initial!important;position:fixed!important;bottom:0!important;
-			pointer-events:none!important;z-index:2147483647!important;box-sizing:border-box!important;
-			color-scheme:light dark!important;background:ButtonFace!important;color:ButtonText!important;
-			font:12px/1.4 system-ui!important;padding:2px 6px!important;white-space:nowrap!important;
-			overflow:hidden!important;text-overflow:ellipsis!important;direction:ltr!important;
-			unicode-bidi:isolate!important;user-select:none!important;
-			outline:1px solid color-mix(in srgb,ButtonText 16%,transparent)!important;
-		}`);
-		style = sheet.cssRules[0].style;
+		// Let page content added during the hover win the cascade too.
+		sheet.replaceSync(`@layer { ${selector} {
+			all:initial;position:fixed;bottom:0;
+			pointer-events:none;z-index:2147483647;box-sizing:border-box;
+			color-scheme:light dark;background:ButtonFace;color:ButtonText;
+			font:12px/1.4 system-ui;padding:2px 6px;white-space:nowrap;
+			overflow:hidden;text-overflow:ellipsis;direction:ltr;
+			unicode-bidi:isolate;user-select:none;
+			outline:1px solid color-mix(in srgb,ButtonText 16%,transparent);
+		} }`);
+		style = sheet.cssRules[0].cssRules[0].style;
 	}
 	bounds = selector.startsWith(':root > body') && containsFixed(document.body) ? document.body :
 		containsFixed(document.documentElement) ? document.documentElement : null;
@@ -845,16 +842,24 @@ function hover(event) {
 			if (sheets.includes(sheet)) document.adoptedStyleSheets = sheets.filter(s => s !== sheet);
 			return;
 		}
-		style.setProperty('content', value, 'important');
+		style.setProperty('content', value);
 		if (!sheets.includes(sheet)) document.adoptedStyleSheets = [...sheets, sheet];
 	};
 	refresh();
-	// Older WebKit has no event for replaceState or pushState. Only
-	// check the base while a link is hovered, never patch page history.
-	if (!globalThis.navigation) {
-		timer = setInterval(() => { if (base !== link.baseURI) refresh(); }, 100);
-	}
-	changes = new MutationObserver(refresh);
+	changes = new MutationObserver(records => {
+		if (records.some(r => r.type === 'attributes' && r.attributeName !== 'href' &&
+			(r.target === document.documentElement || r.target === document.body))) {
+			// Recheck without our declarations if the page changed its theme
+			// or enabled a decoration while the pointer stayed still.
+			sheet.disabled = true;
+			const free = freeCorner();
+			sheet.disabled = false;
+			if (free !== selector) return hide();
+		}
+		refresh();
+	});
+	changes.observe(document.documentElement, {attributes:true});
+	if (document.body) changes.observe(document.body, {attributes:true});
 	changes.observe(link, {attributes:true});
 	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href']});
 	for (let root = link.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
@@ -873,7 +878,11 @@ addEventListener('pointermove', event => {
 for (const type of ['pointerout', 'pointerdown', 'pointercancel']) addEventListener(type, hide, true);
 for (const type of ['blur', 'pagehide']) addEventListener(type, hide);
 for (const type of ['popstate', 'hashchange']) addEventListener(type, () => refresh?.());
-globalThis.navigation?.addEventListener('currententrychange', () => refresh?.());
+// The native URL observer also covers pushState and replaceState on
+// WebKit versions without the Navigation API. Only the isolated world
+// can call this function.
+globalThis.__stencilLinkChanged = () => refresh?.();
+globalThis.navigation?.addEventListener('currententrychange', globalThis.__stencilLinkChanged);
 document.addEventListener('visibilitychange', hide);
 })();";
 

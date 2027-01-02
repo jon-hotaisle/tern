@@ -53,6 +53,7 @@ api! {
 		fn webkit_policy_decision_ignore(*mut c_void);
 		fn webkit_network_error_quark() -> u32;
 		fn webkit_policy_error_quark() -> u32;
+		fn webkit_web_view_evaluate_javascript(*mut c_void, *const c_char, isize, *const c_char, *const c_char, *mut c_void, Option<AsyncReady>, *mut c_void);
 		fn webkit_web_view_call_async_javascript_function(*mut c_void, *const c_char, isize, *mut c_void, *const c_char, *const c_char, *mut c_void, AsyncReady, *mut c_void);
 		fn webkit_web_view_call_async_javascript_function_finish(*mut c_void, *mut c_void, *mut *mut GError) -> *mut c_void;
 		fn jsc_value_is_string(*mut c_void) -> c_int;
@@ -1028,6 +1029,19 @@ unsafe extern "C" fn on_notify(view: *mut c_void, pspec: *mut c_void, data: *mut
 				if let Some(uri) = glib::text((api.webkit_web_view_get_uri)(view))
 					&& !uri.is_empty() =>
 			{
+				if crate::webview_policy().link_preview {
+					let world = glib::c_string(SCRIPT_WORLD);
+					(api.webkit_web_view_evaluate_javascript)(
+						view,
+						c"globalThis.__stencilLinkChanged?.()".as_ptr(),
+						-1,
+						world.as_ptr(),
+						std::ptr::null(),
+						std::ptr::null_mut(),
+						None,
+						std::ptr::null_mut(),
+					);
+				}
 				WebViewEvent::Url(uri)
 			},
 			"estimated-load-progress" => {

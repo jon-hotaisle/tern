@@ -872,6 +872,15 @@ impl Inner {
 		}
 		match event {
 			WebViewEvent::Url(url) if !url.is_empty() => {
+				if crate::webview_policy().link_preview {
+					self.tell(
+						"eval",
+						json!({
+							"function": "() => globalThis.__stencilLinkChanged?.()",
+							"args": [], "world": "isolated"
+						}),
+					);
+				}
 				let mut seen = self.seen.borrow_mut();
 				url.clone_into(&mut seen.url);
 				seen.failed = false;

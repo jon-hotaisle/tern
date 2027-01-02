@@ -645,11 +645,21 @@ impl Watcher {
 		unsafe {
 			Some(match path {
 				"title" => WebViewEvent::Title(web.title().map_or_default(|t| t.to_string())),
-				"URL" => WebViewEvent::Url(
-					web.URL()
-						.and_then(|url| url.absoluteString())
-						.map_or_default(|url| url.to_string()),
-				),
+				"URL" => {
+					if crate::webview_policy().link_preview {
+						web.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+							&NSString::from_str("globalThis.__stencilLinkChanged?.()"),
+							None,
+							&isolated_world(web.mtm()),
+							None,
+						);
+					}
+					WebViewEvent::Url(
+						web.URL()
+							.and_then(|url| url.absoluteString())
+							.map_or_default(|url| url.to_string()),
+					)
+				},
 				"estimatedProgress" => WebViewEvent::Progress(web.estimatedProgress()),
 				"canGoBack" | "canGoForward" => {
 					WebViewEvent::History { back: web.canGoBack(), forward: web.canGoForward() }

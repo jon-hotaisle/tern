@@ -334,13 +334,17 @@ async function verifyLinkPreview(port: number) {
       op: 'input', events: actions.map(action => ({ type: 'mouse', x, y: 30, action, button: 'left' })),
    });
    const preview = () => evaluate(`getComputedStyle(document.documentElement, '::after').content`);
+   await mouse(240, 'move');
    await mouse(30, 'move');
-   check(await preview() === JSON.stringify(`${server.url}old/next`), 'Missing relative link preview');
+   await waitFor('relative link preview', async () => await preview() === JSON.stringify(`${server.url}old/next`) || undefined);
    await evaluate("history.replaceState(null, '', '/new/')");
    await waitFor('stationary link destination', async () => await preview() === JSON.stringify(`${server.url}new/next`) || undefined);
    await mouse(240, 'move');
    check(await preview() === 'none', 'Preview survived pointer exit');
+   await mouse(30, 'move');
    await evaluate("document.documentElement.className = 'full'");
+   check(await preview() === '"Page decoration"', 'Preview hid a new page decoration');
+   await mouse(240, 'move');
    await mouse(30, 'move');
    check(await preview() === '"Page decoration"', 'Preview replaced page decoration');
    check(await evaluate("getComputedStyle(document.head, '::before').content") === '"Page title"' &&
@@ -459,8 +463,7 @@ try {
    mkdirSync(join(config, 'omp'));
    writeFileSync(join(config, 'omp', 'state.json'), '{"offered":true}\n');
    if (process.env.SMOKE_LINK_PREVIEW === '1') {
-      check(mac, 'System WebKit smoke requires macOS');
-      env.STENCIL_WEBKIT = 'system';
+      check(mac, 'WebKit smoke requires macOS');
       await windowRun('preview', verifyLinkPreview);
       await stopDaemon('preview');
       healthy('preview');
