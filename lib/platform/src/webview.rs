@@ -724,19 +724,26 @@ impl Default for WebViewLook {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub const LINK_PREVIEW: &str = r"(() => {
 if (window !== window.top || !document.adoptedStyleSheets) return;
-let sheet, style, active, changes, bounds, size, onRight;
+let sheet, style, active, changes, bounds, size, onRight, refresh, timer;
 function hide() {
 	if (!active) return;
 	active = null;
 	changes.disconnect();
 	changes = null;
+	refresh = null;
+	if (timer !== undefined) {
+		clearInterval(timer);
+		timer = undefined;
+	}
 	if (bounds) {
 		removeEventListener('scroll', align);
 		removeEventListener('resize', align);
 		size.disconnect();
 		bounds = null;
 	}
-	document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+	if (document.adoptedStyleSheets.includes(sheet)) {
+		document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== sheet);
+	}
 }
 // A transformed root (or body) contains fixed descendants. Anchor the
 // strip to the viewport rather than the bottom of a long document.
@@ -789,9 +796,7 @@ function freeCorner() {
 			}
 		}
 	}
-	// Both boxes already have decorations on both sides. Keep the metadata
-	// hidden and use only the head's generated box, without adding a child.
-	return ':root > head::after';
+	// All four slots belong to the page. Omit the preview.
 }
 function hover(event) {
 	if (!event.isTrusted || event.pointerType === 'touch' || event.buttons) return;
@@ -800,8 +805,8 @@ function hover(event) {
 	if (active && active === link) return place(event);
 	hide();
 	if (!link || !link.isConnected) return;
-	let href = address(link), base = link.baseURI;
 	const selector = freeCorner();
+	if (!selector) return;
 	if (!sheet || sheet.cssRules[0].selectorText !== selector) {
 		sheet = new CSSStyleSheet();
 		sheet.replaceSync(`${selector} {
@@ -813,10 +818,6 @@ function hover(event) {
 			unicode-bidi:isolate!important;user-select:none!important;
 			outline:1px solid color-mix(in srgb,ButtonText 16%,transparent)!important;
 		}`);
-		if (selector === ':root > head::after') {
-			sheet.insertRule(':root > head {display:contents!important}', 1);
-			sheet.insertRule(':root > head > *, :root > head::before {display:none!important}', 2);
-		}
 		style = sheet.cssRules[0].style;
 	}
 	bounds = selector.startsWith(':root > body') && containsFixed(document.body) ? document.body :
@@ -828,19 +829,32 @@ function hover(event) {
 		size.observe(bounds);
 	}
 	onRight = undefined;
-	style.setProperty('content', destination(href, base) ?? 'none', 'important');
 	place(event);
-	document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 	active = link;
-	// A link can change under a stationary pointer, including via a new <base>.
-	changes = new MutationObserver(() => {
+	// Watch disabled links too, without adopting a sheet until a URL exists.
+	let href, base;
+	refresh = () => {
 		if (!link.isConnected) return hide();
 		const next = address(link);
 		if (href === next && base === link.baseURI) return;
 		href = next;
 		base = link.baseURI;
-		style.setProperty('content', destination(href, base) ?? 'none', 'important');
-	});
+		const value = destination(href, base);
+		const sheets = document.adoptedStyleSheets;
+		if (value === undefined) {
+			if (sheets.includes(sheet)) document.adoptedStyleSheets = sheets.filter(s => s !== sheet);
+			return;
+		}
+		style.setProperty('content', value, 'important');
+		if (!sheets.includes(sheet)) document.adoptedStyleSheets = [...sheets, sheet];
+	};
+	refresh();
+	// Older WebKit has no event for replaceState or pushState. Only
+	// check the base while a link is hovered, never patch page history.
+	if (!globalThis.navigation) {
+		timer = setInterval(() => { if (base !== link.baseURI) refresh(); }, 100);
+	}
+	changes = new MutationObserver(refresh);
 	changes.observe(link, {attributes:true});
 	changes.observe(document, {subtree:true, childList:true, attributeFilter:['href']});
 	for (let root = link.getRootNode(); root instanceof ShadowRoot; root = root.host.getRootNode()) {
@@ -857,8 +871,9 @@ addEventListener('pointermove', event => {
 	else if (active) place(event);
 }, true);
 for (const type of ['pointerout', 'pointerdown', 'pointercancel']) addEventListener(type, hide, true);
-for (const type of ['blur', 'pagehide', 'popstate', 'hashchange']) addEventListener(type, hide);
-globalThis.navigation?.addEventListener('currententrychange', hide);
+for (const type of ['blur', 'pagehide']) addEventListener(type, hide);
+for (const type of ['popstate', 'hashchange']) addEventListener(type, () => refresh?.());
+globalThis.navigation?.addEventListener('currententrychange', () => refresh?.());
 document.addEventListener('visibilitychange', hide);
 })();";
 

@@ -304,6 +304,56 @@ async function focusRestored(port: number, pane: string, title: string) {
 
 interface Workspace { terminal: string; files: string; chat: string }
 
+// SMOKE_LINK_PREVIEW=1 bun tools/smoke/launch.ts target/debug/tern
+async function verifyLinkPreview(port: number) {
+   await ctl(port, 'account signed-in');
+   let loaded = false;
+   let followed = false;
+   using server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request) {
+         const path = new URL(request.url).pathname;
+         if (path === '/ready') loaded = true;
+         if (path === '/new/next') followed = true;
+         if (path !== '/old/') return new Response(null);
+         return new Response(`<!doctype html><head><style>
+            head { display:block }
+            head::before { content:"Page title" }
+            .full::before, .full::after, .full body::before, .full body::after { content:"Page decoration" }
+            a { position:fixed; left:20px; top:20px; width:160px; height:40px }
+         </style></head><body onload="fetch('/ready')"><a href="next"><span>Next</span></a>`,
+         { headers: { 'Content-Type': 'text/html' } });
+      },
+   });
+   await ctl(port, `browser open ${server.url}old/`);
+   await waitFor('link fixture', async () => loaded || undefined);
+   const web = (call: object) => ctl<{ value: unknown }>(port, `webcall .kit-web-page:not([hidden]) ${JSON.stringify(call)}`);
+   const evaluate = async (expression: string) => (await web({ op: 'eval', function: `() => (${expression})` })).value;
+   const mouse = (x: number, ...actions: string[]) => web({
+      op: 'input', events: actions.map(action => ({ type: 'mouse', x, y: 30, action, button: 'left' })),
+   });
+   const preview = () => evaluate(`getComputedStyle(document.documentElement, '::after').content`);
+   await mouse(30, 'move');
+   check(await preview() === JSON.stringify(`${server.url}old/next`), 'Missing relative link preview');
+   await evaluate("history.replaceState(null, '', '/new/')");
+   await waitFor('stationary link destination', async () => await preview() === JSON.stringify(`${server.url}new/next`) || undefined);
+   await mouse(240, 'move');
+   check(await preview() === 'none', 'Preview survived pointer exit');
+   await evaluate("document.documentElement.className = 'full'");
+   await mouse(30, 'move');
+   check(await preview() === '"Page decoration"', 'Preview replaced page decoration');
+   check(await evaluate("getComputedStyle(document.head, '::before').content") === '"Page title"' &&
+      await evaluate("getComputedStyle(document.head).display") === 'block', 'Preview hid page content');
+   await mouse(240, 'move');
+   await evaluate("document.documentElement.className = ''");
+   await mouse(30, 'move');
+   check(await preview() === JSON.stringify(`${server.url}new/next`), 'Missing preview before click');
+   await mouse(30, 'down', 'up');
+   await waitFor('click through the preview', async () => followed || undefined);
+   console.log('PASS WebKit: hover, same-document history, exit, page content and click-through');
+}
+
 // SMOKE_GTK_TRANSITIONS=1 just smoke on Linux with WebKitGTK 2.52.6.
 async function verifyGtkTransitions(port: number) {
    await ctl(port, 'account signed-in');
@@ -408,7 +458,13 @@ try {
    // window's frames and is not what the smoke checks. Mark it offered.
    mkdirSync(join(config, 'omp'));
    writeFileSync(join(config, 'omp', 'state.json'), '{"offered":true}\n');
-   if (process.env.SMOKE_GTK_TRANSITIONS === '1') {
+   if (process.env.SMOKE_LINK_PREVIEW === '1') {
+      check(mac, 'System WebKit smoke requires macOS');
+      env.STENCIL_WEBKIT = 'system';
+      await windowRun('preview', verifyLinkPreview);
+      await stopDaemon('preview');
+      healthy('preview');
+   } else if (process.env.SMOKE_GTK_TRANSITIONS === '1') {
       check(process.platform === 'linux', 'WebKitGTK smoke requires Linux');
       env.STENCIL_WEBKIT = 'gtk';
       await windowRun('gtk', verifyGtkTransitions);
@@ -419,7 +475,7 @@ try {
    }
 } catch (error) {
    console.error(`FAIL ${error instanceof Error ? error.message : error}\nLogs: ${logs}`);
-   for (const label of ['fresh', 'restored', 'gtk']) {
+   for (const label of ['fresh', 'restored', 'gtk', 'preview']) {
       const text = logText(join(logs, `${label}.log`)).trim();
       if (text) console.error(`${label}.log (tail):\n${text.split('\n').slice(-14).join('\n')}`);
    }

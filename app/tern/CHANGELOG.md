@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### Browser blocks
 
-- Hover over a link in a desktop browser block to see its destination at the bottom of the page
+- Hover over a link in a desktop browser block to see its destination at the bottom of the page (requires Safari 16.4 or later on system WebKit)
 
 ## 1.1.0
 
