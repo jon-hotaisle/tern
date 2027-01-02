@@ -132,6 +132,8 @@ pub struct Page {
 	output:   Output,
 	view:     Rc<View>,
 	requests: Result<flume::Sender<Request>, String>,
+	#[cfg(feature = "webview-drive")]
+	deferred: RefCell<Option<Box<drive::Drive>>>,
 }
 
 impl Page {
@@ -143,16 +145,22 @@ impl Page {
 		sink: Sink,
 		cursor: impl Fn(Cursor) + 'static,
 		choose: ChooseFiles,
+		#[cfg(feature = "webview-drive")] previous: Option<&Self>,
 	) -> Self {
 		let id = NEXT.fetch_add(1, Ordering::Relaxed);
 		let requests = worker::connect(id, store, family, proxy);
-		Self::attach(id, requests, None, report, sink, cursor, choose)
+		let page = Self::attach(id, requests, report, sink, cursor, choose);
+		#[cfg(feature = "webview-drive")]
+		if let Some(previous) = previous {
+			page.deferred.replace(previous.deferred.take());
+		}
+		page.begin(None);
+		page
 	}
 
 	fn attach(
 		id: u64,
 		requests: Result<flume::Sender<Request>, String>,
-		inspect: Option<u64>,
 		report: Report,
 		sink: Sink,
 		cursor: impl Fn(Cursor) + 'static,
@@ -174,9 +182,26 @@ impl Page {
 		{
 			(view.report)(WebViewEvent::Setup(Some(stage)));
 		}
-		let page = Self { output, view, requests };
-		page.send(Command::Open(page.output.clone(), inspect));
-		page
+		Self {
+			output,
+			view,
+			requests,
+			#[cfg(feature = "webview-drive")]
+			deferred: RefCell::default(),
+		}
+	}
+
+	fn begin(&self, inspect: Option<u64>) {
+		self.send(Command::Open {
+			output: self.output.clone(),
+			inspect,
+			#[cfg(feature = "webview-drive")]
+			policy: if self.requests.is_ok() {
+				self.deferred.take()
+			} else {
+				None
+			},
+		});
 	}
 
 	fn send(&self, command: Command) {
@@ -190,7 +215,7 @@ impl Page {
 			Err(why) => (command, why.clone()),
 		};
 		match command {
-			Command::Open(_, Some(_)) | Command::Load(_) | Command::Navigate(_) => {
+			Command::Open { inspect: Some(_), .. } | Command::Load(_) | Command::Navigate(_) => {
 				self.output.report(WebViewEvent::Failed(why));
 			},
 			Command::Caret(_) => {
@@ -264,7 +289,14 @@ impl Page {
 				.send((self.output.id, Command::Call(call, op)))
 				.err()
 				.map(|_| Err(stencil_i18n::tr!("webview.chromium_unavailable").into_owned())),
-			Err(why) => Some(Err(why.clone())),
+			Err(why) => Some(
+				self
+					.deferred
+					.borrow_mut()
+					.get_or_insert_with(Box::default)
+					.configure_detached(op)
+					.map_err(|_| why.clone()),
+			),
 		}
 	}
 }
@@ -290,15 +322,16 @@ impl Inspected {
 		cursor: impl Fn(Cursor) + 'static,
 		choose: ChooseFiles,
 	) -> Page {
-		Page::attach(
+		let page = Page::attach(
 			NEXT.fetch_add(1, Ordering::Relaxed),
 			self.requests,
-			Some(self.parent),
 			report,
 			sink,
 			cursor,
 			choose,
-		)
+		);
+		page.begin(Some(self.parent));
+		page
 	}
 }
 

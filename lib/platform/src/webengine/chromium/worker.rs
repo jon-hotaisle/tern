@@ -27,7 +27,12 @@ mod tests;
 pub(super) type Request = (u64, Command);
 
 pub(super) enum Command {
-	Open(Output, Option<u64>),
+	Open {
+		output:  Output,
+		inspect: Option<u64>,
+		#[cfg(feature = "webview-drive")]
+		policy:  Option<Box<super::drive::Drive>>,
+	},
 	Close,
 	Clear(Result<(), String>),
 	Size(u32, u32, f64),
@@ -368,6 +373,7 @@ struct Pending {
 }
 
 struct Chooser {
+	driven:   bool,
 	request:  u64,
 	node:     i64,
 	frame:    String,
@@ -598,7 +604,9 @@ impl Tab {
 				let reply = super::drive::call(&mut self.drive, &mut cdp, op, self.world.as_deref());
 				self.reply(call, reply);
 			},
-			Command::Open(..) | Command::Clear(_) | Command::Close => unreachable!("profile command"),
+			Command::Open { .. } | Command::Clear(_) | Command::Close => {
+				unreachable!("profile command")
+			},
 		}
 		Ok(())
 	}
@@ -739,15 +747,16 @@ impl Tab {
 			},
 			"Page.fileChooserOpened" => {
 				#[cfg(feature = "webview-drive")]
-				if self.drive.dialogs {
-					return Ok(());
-				}
-				if self.visible
+				let driven = self.drive.dialogs;
+				#[cfg(not(feature = "webview-drive"))]
+				let driven = false;
+				if (driven || self.visible)
 					&& let Some(node) = p["backendNodeId"].as_i64()
 					&& let Some(frame) = p["frameId"].as_str()
 				{
 					let request = cdp.post("DOM.describeNode", json!({"backendNodeId":node}))?;
 					self.chooser = Some(Chooser {
+						driven,
 						request,
 						node,
 						frame: frame.to_owned(),
@@ -899,11 +908,20 @@ impl Profile<'_> {
 
 	fn command(&mut self, (id, cmd): Request) -> Result<(), String> {
 		match cmd {
-			Command::Open(output, inspect) => {
+			Command::Open {
+				output,
+				inspect,
+				#[cfg(feature = "webview-drive")]
+				policy,
+			} => {
 				if output.closed.load(Ordering::Acquire) {
 					return Ok(());
 				}
 				self.tabs.insert(id, Tab::new(output, inspect));
+				#[cfg(feature = "webview-drive")]
+				if let Some(policy) = policy {
+					self.tabs.get_mut(&id).unwrap().drive = *policy;
+				}
 				return self.attach(id);
 			},
 			Command::Close => {
@@ -944,7 +962,7 @@ impl Profile<'_> {
 				Command::Caret(_) => tab.output.caret(None),
 				#[cfg(feature = "webview-drive")]
 				Command::Call(call, op) => {
-					let result = tab.drive.reset_detached(op);
+					let result = tab.drive.configure_detached(op);
 					tab.output.report(Event::Answer { call, result });
 				},
 				_ => {},
@@ -996,18 +1014,27 @@ impl Profile<'_> {
 					break;
 				}
 				let Some(target) = &tab.target else { continue };
-				if let Some(chooser) = &tab.chooser
-					&& chooser.request == id
-				{
+				if let Some(chooser) = tab.chooser.take_if(|c| c.request == id) {
 					let node = &value["result"]["node"];
-					if tab.visible && node["backendNodeId"] == chooser.node {
-						let directories = node["attributes"]
-							.as_array()
-							.is_some_and(|list| list.iter().step_by(2).any(|a| a == "webkitdirectory"));
+					if node["backendNodeId"] != chooser.node {
+						break;
+					}
+					let directories = node["attributes"]
+						.as_array()
+						.is_some_and(|list| list.iter().step_by(2).any(|a| a == "webkitdirectory"));
+					if chooser.driven {
+						#[cfg(feature = "webview-drive")]
+						if tab.drive.dialogs {
+							tab.drive.hold_chooser(chooser.frame, chooser.node);
+							tab.output.report(Event::Page(crate::WebPageEvent::Chooser {
+								multiple: chooser.multiple,
+								directories,
+							}));
+						}
+					} else if tab.visible {
 						tab.output
 							.choose(target.session.clone(), id, chooser.multiple, directories);
-					} else {
-						tab.chooser = None;
+						tab.chooser = Some(chooser);
 					}
 					break;
 				}

@@ -53,7 +53,13 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 		.map_or_else(|| dir.path().join("cache"), std::path::PathBuf::from);
 	let (exe, _lease) = install::install_in(&cache).unwrap();
 	let page = dir.path().join("page.html");
-	std::fs::write(&page, "<!doctype html><input><a href='missing.html'>missing</a>").unwrap();
+	std::fs::write(
+		&page,
+		"<!doctype html><input><a href='missing.html'>missing</a><input type=file multiple \
+		 style='position:absolute;top:80px;left:0'><input type=file webkitdirectory \
+		 style='position:absolute;top:120px;left:0'>",
+	)
+	.unwrap();
 	let url = url::Url::from_file_path(&page).unwrap();
 	let store = dir.path().join("profile");
 	let mut profile = Profile {
@@ -66,23 +72,24 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 	};
 	let (tx, events) = flume::unbounded();
 	let output = Output { events: Some(tx), ..Output::default() };
-	profile.command((1, Command::Open(output, None))).unwrap();
+	// Policy received while the profile was unavailable must be installed
+	// before the first navigation, like a replacement after a crash.
+	let mut policy = Box::<super::super::drive::Drive>::default();
+	policy.configure_detached(WebCall::Dialogs(true)).unwrap();
+	policy
+		.configure_detached(WebCall::Scripts(vec![WebScript {
+			source:     "window.installed = 'before load';".into(),
+			world:      WebWorld::Page,
+			all_frames: false,
+			at_end:     false,
+		}]))
+		.unwrap();
+	profile
+		.command((1, Command::Open { output, inspect: None, policy: Some(policy) }))
+		.unwrap();
 	let send = |profile: &mut Profile<'_>, command| profile.command((1, command)).unwrap();
 	send(&mut profile, Command::Visible(false));
 	send(&mut profile, Command::Mute(true));
-	send(&mut profile, Command::Call(1, WebCall::Dialogs(true)));
-	send(
-		&mut profile,
-		Command::Call(
-			2,
-			WebCall::Scripts(vec![WebScript {
-				source:     "window.installed = 'before load';".into(),
-				world:      WebWorld::Page,
-				all_frames: false,
-				at_end:     false,
-			}]),
-		),
-	);
 	let loaded = |e| matches!(e, Event::Page(WebPageEvent::Loaded(page)) if page == url.as_str());
 	send(&mut profile, Command::Load(url.to_string()));
 	until(&mut profile, &events, loaded);
@@ -93,7 +100,7 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 			.message(json!({
 				"sessionId":session, "method":method, "params":params,
 			}))
-			.unwrap()
+			.unwrap();
 	};
 	event(
 		"Runtime.bindingCalled",
@@ -107,6 +114,26 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 		"sessionId":session,"method":"Runtime.executionContextDestroyed","params":{"executionContextId":800},
 	})).unwrap();
 	assert_eq!(profile.tabs[&1].picker, None);
+	for (y, directory) in [(90, false), (130, true)] {
+		for kind in ["mousePressed", "mouseReleased"] {
+			send(
+				&mut profile,
+				Command::Dispatch(
+					"Input.dispatchMouseEvent",
+					json!({"type":kind, "x":12, "y":y, "button":"left", "clickCount":1}),
+				),
+			);
+		}
+		until(&mut profile, &events, |event| {
+			let Event::Page(WebPageEvent::Chooser { multiple, directories }) = event else {
+				return false;
+			};
+			assert_eq!(directories, directory);
+			assert!(directory || multiple);
+			true
+		});
+		send(&mut profile, Command::Call(y, WebCall::Files(None)));
+	}
 	send(
 		&mut profile,
 		eval(
@@ -164,11 +191,35 @@ fn real_worker_delivers_input_dialogs_and_navigation_across_target_replacement()
 	send(&mut profile, Command::Mute(false));
 	let (tx, sibling) = flume::unbounded();
 	let other = Output { id: 2, events: Some(tx), ..Output::default() };
-	profile.command((2, Command::Open(other, None))).unwrap();
+	profile
+		.command((2, Command::Open { output: other, inspect: None, policy: None }))
+		.unwrap();
 	profile
 		.command((2, Command::Load(url.to_string())))
 		.unwrap();
 	until(&mut profile, &sibling, |e| matches!(e,Event::Progress(p) if p==1.0));
+	// A rejected initial getFrameTree must not poison later calls.
+	let session = std::mem::replace(
+		&mut profile
+			.tabs
+			.get_mut(&2)
+			.unwrap()
+			.target
+			.as_mut()
+			.unwrap()
+			.session,
+		String::from("expired"),
+	);
+	profile.command((2, eval(16, "() => 1"))).unwrap();
+	until(&mut profile, &sibling, |e| matches!(e, Event::Answer { call: 16, result: Err(_) }));
+	profile
+		.tabs
+		.get_mut(&2)
+		.unwrap()
+		.target
+		.as_mut()
+		.unwrap()
+		.session = session;
 	profile.command((2, eval(13, "() => 1"))).unwrap();
 	until(&mut profile, &sibling, |e| matches!(e, Event::Answer { call: 13, result: Ok(_) }));
 	send(&mut profile, eval(4, "() => confirm('continue?') && window.installed"));

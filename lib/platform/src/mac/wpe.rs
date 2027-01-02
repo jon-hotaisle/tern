@@ -2186,6 +2186,11 @@ impl Entry {
 			sink(&self.web),
 			move |cursor| view.set_cursor(cursor),
 			file_chooser(self.view.clone()),
+			#[cfg(feature = "webview-drive")]
+			match self.web.page.borrow().as_ref() {
+				Some(Page::Chromium(page)) => Some(page),
+				_ => None,
+			},
 		))
 	}
 

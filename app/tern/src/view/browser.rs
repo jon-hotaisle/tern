@@ -1393,21 +1393,13 @@ const fn sheet_covers(_: &Tern) -> bool {
 	false
 }
 
-/// Only the automatic engine can be WPE WebKit, which forwards pinches to
-/// the page. Other engines keep the block's own page zoom.
-pub(super) fn pinch_to_page_active(session: &crate::session::Session, id: u64) -> bool {
-	#[cfg(not(target_os = "macos"))]
-	let _ = id;
-	if !session.settings.browser_pinch_to_page || !stencil_platform::webview_pinch_to_page() {
-		return false;
-	}
-	#[cfg(target_os = "macos")]
-	if let Some(page) = session.pane(id).and_then(Pane::page)
-		&& engine(&session.settings, &page.profile) != WebNeeds::Basic
-	{
-		return false;
-	}
-	true
+/// Use the same decision as the native view, including automation's
+/// engine pin and the PiP and workplane exceptions.
+pub(super) fn pinch_to_page_active(app: &Tern, id: u64) -> bool {
+	web(app, id)
+		.and_then(|web| web.page(&app.ui))
+		.and_then(|page| app.ui.web_slot(page))
+		.is_some_and(|slot| slot.pinch_to_page)
 }
 
 /// Applies Tern's policy to the web views on the stage before the window
@@ -1458,7 +1450,12 @@ pub fn sync(app: &mut Tern) {
 		let want = !overlay && !away && focus == Some(id) && ui.focused() != Some(web.field());
 		let tabs = session.pane(id).and_then(Pane::tabs);
 		let driven = automation.drives(id);
-		let pass_pinch = pinch_to_page_active(session, id)
+		let pass_pinch = session.settings.browser_pinch_to_page
+			&& stencil_platform::webview_pinch_to_page()
+			&& web
+				.page(ui)
+				.and_then(|page| ui.web_slot(page))
+				.is_some_and(|slot| slot.needs == WebNeeds::Basic)
 			&& !(session.is_pip(id) && !pip.expanded_is(id))
 			&& session.workplane_of(id).is_none();
 		web.with(ui, |ui, view| {
@@ -1634,6 +1631,7 @@ mod tests {
 
 		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.settings.browser_pinch_to_page = true;
 		let id = app.session.new_browser("https://a.example/", Where::Tab);
 		assert!(app.session.open_web_tab(id, "https://b.example/", 0));
 		let other = app.session.new_browser("https://c.example/", Where::Beside);
@@ -1670,6 +1668,9 @@ mod tests {
 		app.session.settings.browser_engine = BrowserEngine::Chromium;
 		app.render();
 		check(&app, WebNeeds::Basic, WebNeeds::Chromium);
+		sync(&mut app);
+		assert_eq!(pinch_to_page_active(&app, id), stencil_platform::webview_pinch_to_page());
+		assert!(!pinch_to_page_active(&app, other));
 		let release = serde_json::json!({"op":"release", "block":id});
 		super::super::automation::call(&mut app, &lua, 2, &release);
 		check(&app, WebNeeds::Chromium, WebNeeds::Chromium);

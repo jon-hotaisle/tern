@@ -47,6 +47,18 @@ struct Settings {
 	insecure: bool,
 }
 
+/// Resume setup after a transient CDP failure without reinstalling the
+/// handlers already registered on this target.
+#[derive(Default, PartialEq, Eq)]
+enum Setup {
+	#[default]
+	New,
+	Bound,
+	Page,
+	Both,
+	Ready,
+}
+
 #[derive(Default)]
 pub(super) struct Drive {
 	driven:             bool,
@@ -55,7 +67,7 @@ pub(super) struct Drive {
 	pub(super) dialogs: bool,
 
 	// Everything below is local to one target.
-	started:    Option<Result<(), String>>,
+	setup:      Setup,
 	main:       String,
 	urls:       HashMap<String, String>,
 	contexts:   HashMap<i64, Context>,
@@ -229,6 +241,9 @@ pub(super) fn call(
 			if !report && drive.dialog.is_some() {
 				drive.answer_dialog(cdp, false, None)?;
 			}
+			if !report {
+				drive.chooser = None;
+			}
 			drive.dialogs = report;
 		},
 		WebCall::Dialog { accept, text } => drive.answer_dialog(cdp, accept, text)?,
@@ -278,18 +293,20 @@ impl Drive {
 		};
 	}
 
-	/// Release can race a crashed target's replacement. Resets affect
-	/// what we'll restore even when there's no renderer to update.
-	pub(super) fn reset_detached(&mut self, op: WebCall) -> Result<WebAnswer, String> {
+	/// A profile conflict or a failed install can precede the app's
+	/// initial policy calls. Apply those settings before the first load
+	/// on retry, including any resets from a subsequent release.
+	pub(super) fn configure_detached(&mut self, op: WebCall) -> Result<WebAnswer, String> {
 		match op {
-			WebCall::Scripts(scripts) if scripts.is_empty() => self.settings.scripts.clear(),
-			WebCall::Agent(None) => self.settings.agent = None,
-			WebCall::Appearance(None) => self.settings.dark = None,
-			WebCall::Media(None) => self.settings.media = None,
-			WebCall::Insecure(false) => self.settings.insecure = false,
-			WebCall::Dialogs(false) => self.dialogs = false,
+			WebCall::Scripts(scripts) => self.settings.scripts = scripts,
+			WebCall::Agent(agent) => self.settings.agent = agent,
+			WebCall::Appearance(dark) => self.settings.dark = dark,
+			WebCall::Media(media) => self.settings.media = media,
+			WebCall::Insecure(ignore) => self.settings.insecure = ignore,
+			WebCall::Dialogs(report) => self.dialogs = report,
 			_ => return Err("Chromium is not running".into()),
 		}
+		self.driven = true;
 		Ok(WebAnswer::Done)
 	}
 
@@ -305,39 +322,48 @@ impl Drive {
 	/// Install the host's scripts separately from replaceable app scripts. A
 	/// partial setup must not register duplicate handlers on the next call.
 	fn start(&mut self, cdp: &mut Session<'_>) -> Result<(), String> {
-		self
-			.started
-			.get_or_insert_with(|| {
-				let tree = cdp.send("Page.getFrameTree", json!({}))?;
-				let root = &tree["frameTree"];
-				root["frame"]["id"]
-					.as_str()
-					.ok_or("drive: no main frame")?
-					.clone_into(&mut self.main);
-				frame_urls(root, &mut self.urls);
-				cdp.send("Network.enable", json!({}))?;
-				cdp.send("Runtime.addBinding", json!({ "name": BINDING }))?;
-				let handlers = HANDLERS
-					.replace("__BINDING__", BINDING)
-					.replace("__MESSAGE__", MESSAGE)
-					.replace("__FRAME__", FRAME);
+		if self.setup == Setup::Ready {
+			return Ok(());
+		}
+		let tree = cdp.send("Page.getFrameTree", json!({}))?;
+		let root = &tree["frameTree"];
+		root["frame"]["id"]
+			.as_str()
+			.ok_or("drive: no main frame")?
+			.clone_into(&mut self.main);
+		self.urls.clear();
+		frame_urls(root, &mut self.urls);
+		if self.setup == Setup::New {
+			cdp.send("Network.enable", json!({}))?;
+			cdp.send("Runtime.addBinding", json!({ "name": BINDING }))?;
+			self.setup = Setup::Bound;
+		}
+		if self.setup != Setup::Both {
+			let handlers = HANDLERS
+				.replace("__BINDING__", BINDING)
+				.replace("__MESSAGE__", MESSAGE)
+				.replace("__FRAME__", FRAME);
+			if self.setup == Setup::Bound {
 				register(cdp, handlers.clone(), WebWorld::Page, true)?;
-				register(cdp, handlers, WebWorld::Isolated, true)?;
-				let settings = &self.settings;
-				if let Some(agent) = &settings.agent {
-					cdp.client.set_agent(&cdp.target.session, Some(agent))?;
-				}
-				if settings.dark.is_some() || settings.media.is_some() {
-					emulate(cdp, settings.dark, settings.media.as_deref())?;
-				}
-				if settings.insecure {
-					set_insecure(cdp, true)?;
-				}
-				set_scripts(cdp, &mut self.script_ids, &settings.scripts)?;
-				self.driven = true;
-				Ok(())
-			})
-			.clone()
+				self.setup = Setup::Page;
+			}
+			register(cdp, handlers, WebWorld::Isolated, true)?;
+			self.setup = Setup::Both;
+		}
+		let settings = &self.settings;
+		if let Some(agent) = &settings.agent {
+			cdp.client.set_agent(&cdp.target.session, Some(agent))?;
+		}
+		if settings.dark.is_some() || settings.media.is_some() {
+			emulate(cdp, settings.dark, settings.media.as_deref())?;
+		}
+		if settings.insecure {
+			set_insecure(cdp, true)?;
+		}
+		set_scripts(cdp, &mut self.script_ids, &settings.scripts)?;
+		self.driven = true;
+		self.setup = Setup::Ready;
+		Ok(())
 	}
 
 	/// Consume a session event. The worker dismisses unreported dialogs.
@@ -365,7 +391,7 @@ impl Drive {
 					.remove(&params["executionContextId"].as_i64()?);
 			},
 			"Runtime.executionContextsCleared" => self.clear_contexts(),
-			_ if !matches!(self.started, Some(Ok(()))) => return None,
+			_ if self.setup != Setup::Ready => return None,
 			"Runtime.bindingCalled" if params["name"] == BINDING => {
 				let context = self.contexts.get(&params["executionContextId"].as_i64()?)?;
 				let (kind, _, _, body) = posted(params["payload"].as_str()?)?;
@@ -427,14 +453,6 @@ impl Drive {
 				});
 			},
 			"Page.javascriptDialogClosed" => self.dialog = None,
-			"Page.fileChooserOpened" if self.dialogs => {
-				self.chooser =
-					Some((params["frameId"].as_str()?.to_owned(), params["backendNodeId"].as_i64()?));
-				return Some(WebPageEvent::Chooser {
-					multiple:    params["mode"] == "selectMultiple",
-					directories: false,
-				});
-			},
 			"Network.responseReceived" if params["type"] == "Document" => {
 				let response = &params["response"];
 				let headers = response["headers"]
@@ -453,6 +471,10 @@ impl Drive {
 			_ => {},
 		}
 		None
+	}
+
+	pub(super) fn hold_chooser(&mut self, frame: String, node: i64) {
+		self.chooser = Some((frame, node));
 	}
 
 	fn clear_contexts(&mut self) {
@@ -819,7 +841,7 @@ mod tests {
 				"auxData": { "frameId": "child", "isDefault": true }
 			}}),
 		);
-		drive.started = Some(Ok(()));
+		drive.setup = Setup::Ready;
 		let mut message = json!({
 			"name": BINDING, "executionContextId": 8,
 			"payload": "m1\nhttps://top.test/\nfrom child"
@@ -865,7 +887,7 @@ mod tests {
 
 	#[test]
 	fn unreachable_documents_do_not_commit_or_load_and_a_later_navigation_recovers() {
-		let mut drive = Drive { started: Some(Ok(())), ..Drive::default() };
+		let mut drive = Drive { setup: Setup::Ready, ..Drive::default() };
 		let navigate = "Page.frameNavigated";
 		let load = "Page.loadEventFired";
 		let page = json!({ "frame": { "id": "top", "url": "https://top.test/" } });
@@ -904,7 +926,7 @@ mod tests {
 		};
 		let mut drive = Drive {
 			driven: true,
-			started: Some(Ok(())),
+			setup: Setup::Ready,
 			settings: Settings {
 				scripts:  vec![script.clone()],
 				agent:    Some("Test".into()),
@@ -929,7 +951,7 @@ mod tests {
 		assert_eq!(drive.settings.agent.as_deref(), Some("Test"));
 		assert_eq!(drive.settings.dark, Some(false));
 		assert_eq!(drive.settings.media.as_deref(), Some("print"));
-		assert!(drive.started.is_none() && drive.script_ids.is_empty());
+		assert!(drive.setup == Setup::New && drive.script_ids.is_empty());
 		assert!(drive.dialog.is_none() && drive.chooser.is_none());
 		assert!(drive.frames.is_empty() && drive.urls.is_empty());
 		assert_eq!(drive.buttons, 0);
