@@ -323,7 +323,7 @@ async function verifyLinkPreview(port: number) {
             *::after { position:relative; pointer-events:auto; inset:0 }
             .reserved::after { content:none }
             @layer reset { .layered::after { position:static!important; pointer-events:auto!important } }
-            html:focus-within::after { content:"Focused" }
+            .keyboard:focus-within::after { content:"Focused" }
             html:has([data-loading])::after { content:"New message" }
             .full::before, .full::after, .full body::before, .full body::after { content:"Page decoration" }
             a { position:fixed; left:20px; top:20px; width:160px; height:40px }
@@ -360,12 +360,13 @@ async function verifyLinkPreview(port: number) {
    check(await evaluate(`getComputedStyle(document.documentElement, '::before').content`) === JSON.stringify(`${server.url}new/next`),
       'Preview used a corner claimed by an important page layer');
    await mouse(240, 'move');
-   await evaluate("document.documentElement.className = ''");
+   await evaluate("document.documentElement.className = 'keyboard'");
    await mouse(30, 'move');
    await evaluate("document.querySelector('a').focus()");
    check(await preview() === '"Focused"' && await evaluate(`getComputedStyle(document.documentElement, '::after').position`) === 'relative',
       'Preview displaced the page focus decoration');
    await evaluate("document.querySelector('a').blur()");
+   await evaluate("document.documentElement.className = ''");
    await mouse(240, 'move');
    await mouse(30, 'move');
    await evaluate("document.querySelector('span').dataset.loading = 'true'");
