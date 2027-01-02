@@ -1716,7 +1716,7 @@ fn handle_term_action(app: &mut Tern, id: u64, action: TermAction) {
 		TermAction::Typed => grid_typed(app, id),
 		TermAction::Selected => grid_selected(app, id),
 		TermAction::CopyPromptDirectory => commands::copy_working_directory(app, id),
-		TermAction::OpenUrl { url, mods } => open_url(app, id, &url, mods),
+		TermAction::OpenUrl { url, mods } => open_grid_url(app, id, &url, mods),
 		TermAction::LinkRested(url) => link_rested(app, id, &url),
 		TermAction::OpenHyperlink { url, mods } => open_hyperlink(app, id, &url, mods),
 		TermAction::Output(text) => commands::open_output(app, id, text),
@@ -1961,6 +1961,12 @@ fn grid_typed(app: &mut Tern, id: u64) {
 /// ([`routed_link`]), and their `tern.route.open` handlers see the
 /// files.
 pub(super) fn open_url(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::Modifiers) {
+	open_url_from(app, id, url, mods, LinkOrigin::InApp);
+}
+
+/// Only a link in a grid or its surface comes from the chat. A plugin or
+/// popover may use the focused pane for placement without being part of it.
+fn open_grid_url(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::Modifiers) {
 	let (id, origin) = pane_link(&app.session, id);
 	open_url_from(app, id, url, mods, origin);
 }
@@ -2018,7 +2024,7 @@ fn link_rested(app: &mut Tern, id: u64, url: &str) {
 /// [`open_url`] once [`ask::hyperlink`] allows it.
 fn open_hyperlink(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::Modifiers) {
 	let link = url.to_owned();
-	ask::hyperlink(app, url, move |app| open_url(app, id, &link, mods));
+	ask::hyperlink(app, url, move |app| open_grid_url(app, id, &link, mods));
 }
 
 /// omp's subagent view goes up to the subagent's parent, as its crumb

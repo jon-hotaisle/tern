@@ -761,7 +761,7 @@ fn omp_web_links_open_tabs_in_the_last_visible_browser_without_replacing_pages()
 		.screen_mut()
 		.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"role\":\"omp.session\"}\x1b\\");
 	let click = |app: &mut super::Tern, url: &str| {
-		super::open_url(app, chat, url, Modifiers::default());
+		super::open_grid_url(app, chat, url, Modifiers::default());
 		app.session.focus_id().unwrap()
 	};
 	let pages = |app: &super::Tern, id| {
@@ -803,6 +803,17 @@ fn omp_web_links_open_tabs_in_the_last_visible_browser_without_replacing_pages()
 	let work = click(&mut app, "https://work.example/");
 	assert!(![first, other, hidden].contains(&work));
 	assert_eq!(pages(&app, work), ["https://work.example/"]);
+
+	// Plugin opens use the focus for placement, not as a click in the chat.
+	app.session.focus(chat);
+	super::open_url(&mut app, chat, "https://plugin.example/", Modifiers::default());
+	assert_ne!(
+		app.session
+			.browser_showing("https://plugin.example/")
+			.unwrap(),
+		work
+	);
+	assert_eq!(pages(&app, work), ["https://work.example/"]);
 }
 
 #[test]
@@ -835,7 +846,7 @@ fn a_tmux_omp_link_uses_its_hosts_visible_browser_but_not_a_hidden_split() {
 		.new_browser("https://one.example/", Where::Beside);
 	let click = |app: &mut super::Tern, url: &str| {
 		app.session.focus(host);
-		super::open_url(app, id, url, stencil_ui::Modifiers::default());
+		super::open_grid_url(app, id, url, stencil_ui::Modifiers::default());
 		app.session.browser_showing(url).unwrap()
 	};
 	assert_eq!(click(&mut app, "https://two.example/"), browser);

@@ -3901,6 +3901,15 @@ impl Session {
 		ask: impl FnOnce(&Self) -> Option<Receiver<Inspect>>,
 	) {
 		self.hear_events(host, sent);
+		// We may have missed the end of a command while disconnected.
+		// Let the fresh inspection or subsequent output identify the chat.
+		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
+			pane
+				.commands
+				.handles
+				.apply_var(super::shell_events::HandleVar::OmpSession(None));
+			pane.agent.listed_omp_session = None;
+		}
 		let relisted = ask(self);
 		if let Some(p) = self.attached.presence.get_mut(&host) {
 			p.moved.clear();

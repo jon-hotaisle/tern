@@ -1192,13 +1192,16 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 	};
 	let cwd = |s: &Session| s.pane(id).expect("the pane").dir.path.clone();
 
-	// Moved to /a before the outage, unread; to /b during it.
+	// Moved to /a before the outage, unread; to /b and out of omp during it.
+	s.pane_mut(id).unwrap().commands.handles.handle =
+		Some(crate::session::shell_events::SessionHandle::Omp("/tmp/old.jsonl".into()));
 	let (second, relisted) = flume::unbounded();
 	s.ask_again(host, vec![moved("/a")], |_| Some(relisted));
 	assert_eq!(cwd(&s), PathBuf::from("/a"));
 	second.send(inspect("/b")).expect("send");
 	assert!(s.hear_host(host));
 	assert_eq!(cwd(&s), PathBuf::from("/b"), "the inspection after the outage stands");
+	assert!(!s.pane(id).unwrap().runs_omp(), "the shell is no longer running omp");
 
 	// Asked again, then moved to /c: the feed's move beats the answer.
 	let (third, relisted) = flume::unbounded();

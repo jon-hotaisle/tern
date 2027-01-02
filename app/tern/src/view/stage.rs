@@ -2449,6 +2449,15 @@ pub(super) fn on_screen(app: &Tern) -> Vec<u64> {
 		return Vec::new();
 	};
 	let mut shown = tab.visible();
+	// The plane keeps sheets just beyond its edges mounted for their
+	// shadows. Their content must actually intersect the surface.
+	let plane = match tab.root {
+		Node::Leaf(id) if !tab.sheets.is_empty() => app
+			.stage
+			.pane_root(id)
+			.map(|root| app.ui.rect_now(root).raw()),
+		_ => None,
+	};
 	// A glimpse or an expanded PiP covers the whole tab.
 	let front = tab
 		.glimpse
@@ -2461,10 +2470,12 @@ pub(super) fn on_screen(app: &Tern) -> Vec<u64> {
 		(!app.session.solo || tab.leaf_of(id) == tab.focused_leaf())
 			&& (tab.pip(id).is_none() || app.pip.shows(id) || app.pip.on_screen(id))
 			&& (tab.sheets.is_empty()
-				|| app
-					.stage
-					.pane_root(id)
-					.is_some_and(|root| !app.ui.has_class(root, "away")))
+				|| plane
+					.zip(app.stage.pane_root(id))
+					.is_some_and(|(plane, root)| {
+						let overlap = plane.intersect(&app.ui.rect_now(root).raw());
+						overlap.w > 0.0 && overlap.h > 0.0 && !app.ui.has_class(root, "away")
+					}))
 	});
 	shown
 }

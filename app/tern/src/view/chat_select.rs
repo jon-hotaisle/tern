@@ -825,7 +825,7 @@ fn actions(app: &Tern, pane: u64, from: NodeId, to: NodeId) -> Vec<Action> {
 	{
 		let link = url.clone();
 		out.push(action(Icon::Open, tr!("phone.path_preview.open_link"), move |app| {
-			super::open_url(app, pane, &link, Modifiers::default());
+			super::open_grid_url(app, pane, &link, Modifiers::default());
 		}));
 		out.push(action(Icon::Copy, tr!("phone.path_preview.copy_link"), move |app| {
 			app.ui.copy(url.clone());

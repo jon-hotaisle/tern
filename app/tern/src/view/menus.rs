@@ -787,7 +787,8 @@ fn open_pane_menu(
 		.map(|url| (url, hyperlink))
 		.or_else(|| selection_url.map(|url| (url, false)));
 	if let Some((url, hyperlink)) = link {
-		items.extend(link_items(app, source, url, hyperlink, target));
+		let from = super::pane_link(&app.session, source);
+		items.extend(link_items_from(app, from, url, hyperlink, target));
 	}
 	if selected {
 		items.push(item(Command::Copy));
@@ -1296,8 +1297,17 @@ pub(super) fn link_items(
 	hyperlink: bool,
 	target: LinkTarget,
 ) -> Vec<MenuItem> {
+	link_items_from(app, (id, super::LinkOrigin::InApp), url, hyperlink, target)
+}
+
+fn link_items_from(
+	app: &Tern,
+	(id, origin): (u64, super::LinkOrigin),
+	url: String,
+	hyperlink: bool,
+	target: LinkTarget,
+) -> Vec<MenuItem> {
 	let mut items = Vec::new();
-	let (id, origin) = super::pane_link(&app.session, id);
 	let host = host_of(id);
 	// The path as written (copied) and as a click resolves it (opened).
 	let path = match file::file_url(&url, host, file::pane_dir(app, id)) {
