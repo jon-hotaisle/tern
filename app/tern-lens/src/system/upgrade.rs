@@ -122,13 +122,11 @@ impl<'a> Packages<'a> {
 				.index
 				.range(name..)
 				.take_while(|(key, _)| key.starts_with(name));
-			if let Some((_, &i)) = candidates.next()
-				&& candidates.next().is_none()
-			{
-				return self.rows[i].name;
+			if let Some((_, &i)) = candidates.next() {
+				return candidates.next().is_none().then_some(self.rows[i].name);
 			}
 		}
-		name
+		Some(name)
 	}
 
 	fn package(
