@@ -2176,8 +2176,7 @@ fn follow_link(
 	#[cfg(desktop)]
 	if app.session.settings.forward_localhost_links && app.session.forwards_page(host, url) {
 		if mods.alt {
-			app.session.focus(id);
-			browser::open(app, url);
+			open_link_in_tern(app, id, url, origin);
 		} else {
 			browser::open_forwarded(app, host, url);
 		}
@@ -2185,8 +2184,7 @@ fn follow_link(
 	}
 	let in_tern = app.session.settings.link_target.in_tern(url);
 	if browser::is_web(url) && in_tern != (mods.alt && !github_page) {
-		app.session.focus(id);
-		browser::open(app, url);
+		open_link_in_tern(app, id, url, origin);
 	} else if plugin_scheme(url) {
 		tracing::info!(url, "no plugin claimed the link; dropped");
 	} else {
@@ -2206,6 +2204,46 @@ fn follow_link(
 			_ => app.system.open_url(url),
 		}
 	}
+}
+
+/// An omp link opens next to the shown page in the browser block used
+/// last. Explicit splits and links handed to Tern by the system stay separate.
+fn open_link_in_tern(app: &mut Tern, id: u64, url: &str, origin: LinkOrigin) {
+	app.session.focus(id);
+	if matches!(origin, LinkOrigin::InApp)
+		&& let Some((block, after)) = omp_link_tab(app, id)
+		&& app.session.open_web_tab(block, url, after)
+	{
+		app.session.focus(block);
+		app.render();
+	} else {
+		browser::open(app, url);
+	}
+}
+
+/// Stay in the same tab, on the same host and in the store a new block
+/// would use. Switching a driven block's page would redirect its script.
+fn omp_link_tab(app: &Tern, id: u64) -> Option<(u64, u64)> {
+	use crate::session::hosts::host_of;
+
+	let session = &app.session;
+	if !session.pane(id)?.runs_omp() {
+		return None;
+	}
+	let host = host_of(id);
+	let profile = session.new_page_profile(&session.start_dir(), host);
+	session
+		.tab()?
+		.visible()
+		.into_iter()
+		.filter_map(|block| {
+			let tabs = session.pane(block)?.tabs()?;
+			(host_of(block) == host
+				&& tabs.shown().profile == profile
+				&& !app.automation.drives(block))
+			.then_some((block, tabs.shown_key()))
+		})
+		.max_by_key(|&(block, _)| session.focus_recency(block))
 }
 
 /// Scrolls pane `id` to the Markdown heading link fragment `fragment`

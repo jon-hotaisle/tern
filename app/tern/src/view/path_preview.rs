@@ -717,7 +717,7 @@ fn act(app: &mut Tern, a: Act) {
 		(Act::OpenTern, Target::Url { url, hyperlink }) => {
 			via(app, url, hyperlink, move |app, url| {
 				if !super::github::route(app, pane, &url) {
-					browser::open(app, &url);
+					super::open_link_in_tern(app, pane, &url, super::LinkOrigin::InApp);
 				}
 			});
 		},
@@ -842,6 +842,34 @@ mod tests {
 	use std::fmt::Write as _;
 
 	use super::*;
+
+	#[test]
+	fn open_in_tern_reuses_a_browser_only_while_the_terminal_runs_omp() {
+		use crate::{
+			session::{Session, file::Where, tests::heard_pane},
+			settings::Settings,
+		};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let chat = app.session.focus_id().unwrap();
+		let (inbox, _written) = heard_pane(&mut app.session, chat);
+		let browser = app
+			.session
+			.new_browser("https://first.example/", Where::Beside);
+		let open_url = |app: &mut Tern, url: &str| {
+			app.session.focus(chat);
+			link(app, chat, url.into(), false, 100.0, 100.0);
+			act(app, Act::OpenTern);
+			app.session.browser_showing(url).unwrap()
+		};
+
+		inbox.push(b"\x1b]133;C;cmdline=omp\x07\x1b]1337;SetUserVar=omp_session_file=L3RtcC9zZXNzaW9uLmpzb25s\x07");
+		app.session.poll();
+		assert_eq!(open_url(&mut app, "https://second.example/"), browser);
+		inbox.push(b"\x1b]133;D;0\x07");
+		app.session.poll();
+		assert_ne!(open_url(&mut app, "https://shell.example/"), browser);
+	}
 
 	#[test]
 	fn the_lines_around_the_linked_one_are_kept() {

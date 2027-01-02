@@ -1352,9 +1352,7 @@ pub(super) fn link_items(
 			Icon::Globe,
 			&url,
 			hyperlink,
-			|app, url| {
-				browser::open(app, &url);
-			},
+			move |app, url| super::open_link_in_tern(app, id, &url, super::LinkOrigin::InApp),
 		);
 		items.extend(if target.in_tern(&url) {
 			[inside, outside]

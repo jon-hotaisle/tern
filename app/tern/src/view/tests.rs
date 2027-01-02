@@ -739,6 +739,72 @@ fn web_links_open_where_the_setting_sends_their_host() {
 	}
 }
 
+#[test]
+fn omp_web_links_open_tabs_in_the_last_visible_browser_without_replacing_pages() {
+	use stencil_ui::Modifiers;
+
+	use crate::{
+		session::{Session, file::Where, tests::heard_pane},
+		settings::{BrowserData, LinkTarget, Settings},
+	};
+
+	let settings = Settings {
+		shell: String::from("/bin/sh"),
+		link_target: LinkTarget::Tern,
+		..Settings::default()
+	};
+	let mut app = super::Tern::new(Session::new(settings, std::env::temp_dir(), true));
+	let chat = app.session.focus_id().unwrap();
+	let (_inbox, _written) = heard_pane(&mut app.session, chat);
+	let term = app.session.pane_mut(chat).unwrap().term.as_mut().unwrap();
+	term
+		.screen_mut()
+		.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"screen\",\"role\":\"omp.session\"}\x1b\\");
+	let click = |app: &mut super::Tern, url: &str| {
+		super::open_url(app, chat, url, Modifiers::default());
+		app.session.focus_id().unwrap()
+	};
+	let pages = |app: &super::Tern, id| {
+		let tabs = app.session.pane(id).unwrap().tabs().unwrap();
+		tabs
+			.iter()
+			.map(|(_, page)| page.url.clone())
+			.collect::<Vec<_>>()
+	};
+
+	let hidden = app.session.new_browser("https://away.example/", Where::Tab);
+	app.session.focus(chat);
+	let first = click(&mut app, "https://first.example/");
+	assert_ne!(first, hidden);
+	assert_eq!(app.session.visible().len(), 2);
+	assert_eq!(click(&mut app, "https://second.example/"), first);
+	assert_eq!(app.session.visible().len(), 2);
+	assert_eq!(pages(&app, first), ["https://first.example/", "https://second.example/"]);
+	assert_eq!(app.session.browser_showing("https://second.example/"), Some(first));
+
+	let other = app
+		.session
+		.new_browser("https://other.example/", Where::Beside);
+	app.session.focus(first);
+	app.session.focus(chat);
+	assert_eq!(click(&mut app, "https://third.example/"), first);
+	assert_eq!(pages(&app, other), ["https://other.example/"]);
+	assert_eq!(pages(&app, hidden), ["https://away.example/"]);
+
+	#[cfg(native)]
+	{
+		let drive = serde_json::json!({ "op": "dialogs", "block": first, "policy": "default" });
+		super::automation::call(&mut app, &mlua::Lua::new(), 1, &drive);
+		assert_eq!(click(&mut app, "https://fourth.example/"), other);
+		assert_eq!(app.session.browser_showing("https://third.example/"), Some(first));
+	}
+
+	app.session.settings.browser_data = BrowserData::Profile(String::from("Work"));
+	let work = click(&mut app, "https://work.example/");
+	assert!(![first, other, hidden].contains(&work));
+	assert_eq!(pages(&app, work), ["https://work.example/"]);
+}
+
 /// Live edits parse without errors, whether the source parser reads
 /// declarations with their rules or separately.
 #[test]

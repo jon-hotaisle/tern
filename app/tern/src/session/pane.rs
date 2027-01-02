@@ -2072,6 +2072,13 @@ impl Pane {
 		)
 	}
 
+	/// A terminal-mode omp can report a session without drawing a surface.
+	/// Use the current command's handle, not a user variable left in the grid.
+	pub(crate) fn runs_omp(&self) -> bool {
+		self.shows_omp()
+			|| matches!(self.commands.handles.handle, Some(shell_events::SessionHandle::Omp(_)))
+	}
+
 	/// Whether the pane shows an omp chat: its program's live surface speaks
 	/// omp's dialect ([`stencil_term::Surface::speaks_omp`]).
 	pub fn shows_omp(&self) -> bool {
