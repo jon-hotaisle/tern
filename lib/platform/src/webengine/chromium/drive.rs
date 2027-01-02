@@ -253,25 +253,29 @@ pub(super) fn call(
 			)?;
 		},
 		WebCall::Scripts(scripts) => {
-			set_scripts(cdp, &mut drive.page.script_ids, &scripts)?;
-			for child in &mut drive.children {
-				let mut sub =
-					Session { client: cdp.client, target: &child.target, focused: cdp.focused };
-				set_scripts(&mut sub, &mut child.documents.script_ids, &scripts)?;
-			}
+			drive.for_each_session(cdp, |session, docs, _| {
+				set_scripts(session, &mut docs.script_ids, &scripts)
+			})?;
 			drive.settings.scripts = scripts;
 		},
 		WebCall::Agent(agent) => {
-			cdp.client
-				.set_agent(&cdp.target.session, agent.as_deref())?;
+			drive.for_each_session(cdp, |session, _, _| {
+				session
+					.client
+					.set_agent(&session.target.session, agent.as_deref())
+			})?;
 			drive.settings.agent = agent;
 		},
 		WebCall::Appearance(dark) => {
-			emulate(cdp, dark, drive.settings.media.as_deref())?;
+			drive.for_each_session(cdp, |session, _, settings| {
+				emulate(session, dark, settings.media.as_deref())
+			})?;
 			drive.settings.dark = dark;
 		},
 		WebCall::Media(media) => {
-			emulate(cdp, drive.settings.dark, media.as_deref())?;
+			drive.for_each_session(cdp, |session, _, settings| {
+				emulate(session, settings.dark, media.as_deref())
+			})?;
 			drive.settings.media = media;
 		},
 		WebCall::Dialogs(report) => {
@@ -279,14 +283,18 @@ pub(super) fn call(
 				drive.page.answer_dialog(cdp, false, None)?;
 			}
 			if !report {
-				drive.page.chooser = None;
+				drive.clear_chooser();
 			}
 			drive.dialogs = report;
 		},
 		WebCall::Dialog { accept, text } => drive.page.answer_dialog(cdp, accept, text)?,
 		WebCall::Files(paths) => {
-			let (_, node) = drive
-				.page
+			let (target, docs) = drive
+				.children
+				.iter_mut()
+				.find(|c| c.documents.chooser.is_some())
+				.map_or((cdp.target, &mut drive.page), |c| (&c.target, &mut c.documents));
+			let (_, node) = docs
 				.chooser
 				.as_ref()
 				.ok_or_else(|| stencil_i18n::tr!("web_error.no_file_chooser").into_owned())?;
@@ -295,9 +303,10 @@ pub(super) fn call(
 			if let Some(paths) = paths {
 				let mut params = json!({ "backendNodeId": node });
 				params["files"] = serde_json::to_value(paths).map_err(|e| format!("files: {e}"))?;
-				cdp.send("DOM.setFileInputFiles", params)?;
+				let mut session = Session { client: cdp.client, target, focused: cdp.focused };
+				session.send("DOM.setFileInputFiles", params)?;
 			}
-			drive.page.chooser = None;
+			docs.chooser = None;
 		},
 		WebCall::Insecure(ignore) => {
 			set_insecure(cdp, ignore)?;
@@ -363,8 +372,48 @@ impl Drive {
 		Ok(())
 	}
 
-	pub(super) fn hold_chooser(&mut self, frame: String, node: i64) {
-		self.page.chooser = Some((frame, node));
+	fn for_each_session(
+		&mut self,
+		cdp: &mut Session<'_>,
+		mut apply: impl FnMut(&mut Session<'_>, &mut Documents, &Settings) -> Result<(), String>,
+	) -> Result<(), String> {
+		apply(cdp, &mut self.page, &self.settings)?;
+		for child in &mut self.children {
+			let mut sub =
+				Session { client: cdp.client, target: &child.target, focused: cdp.focused };
+			apply(&mut sub, &mut child.documents, &self.settings)?;
+		}
+		Ok(())
+	}
+
+	fn clear_chooser(&mut self) {
+		self.page.chooser = None;
+		for child in &mut self.children {
+			child.documents.chooser = None;
+		}
+	}
+
+	pub(super) fn hold_chooser(
+		&mut self,
+		session: &str,
+		main: &str,
+		frame: String,
+		node: i64,
+	) -> bool {
+		self.clear_chooser();
+		let docs = if main == session {
+			&mut self.page
+		} else if let Some(child) = self
+			.children
+			.iter_mut()
+			.find(|c| c.target.session == session)
+		{
+			&mut child.documents
+		} else {
+			return false;
+		};
+		docs.chooser = Some((frame, node));
+		true
 	}
 
 	pub(super) fn event(&mut self, method: &str, params: &Value) -> Option<WebPageEvent> {
@@ -420,6 +469,7 @@ impl Drive {
 		let setup = (|| {
 			cdp.send("Page.enable", json!({}))?;
 			cdp.send("Runtime.enable", json!({}))?;
+			cdp.send("Page.setInterceptFileChooserDialog", json!({"enabled":true}))?;
 			child.documents.start(&mut cdp, &self.settings)
 		})();
 		if params["waitingForDebugger"] == true {

@@ -58,7 +58,7 @@ fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) 
 		let n = stream.read(&mut request).unwrap();
 		assert!(request[..n].starts_with(b"GET /child "));
 		stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n\
-			<script>window.first = window.installed; webkit.messageHandlers.stencilFrame.postMessage('child')</script>").unwrap();
+			<input type=file multiple><script>window.first = window.installed; webkit.messageHandlers.stencilFrame.postMessage('child')</script>").unwrap();
 	}).unwrap();
 	let scripts = vec![WebScript {
 		source:     "window.installed = document.readyState".into(),
@@ -87,24 +87,94 @@ fn cross_site_frame(profile: &mut Profile<'_>, events: &flume::Receiver<Event>) 
 		|e| matches!(e, Event::Page(WebPageEvent::Frame { name, main: false, url: child }) if name == "child" && child == url),
 	);
 	server.join().unwrap();
-	let named = || WebCall::Eval {
-		function: "() => window.first".into(),
+	let named = |function: &str| WebCall::Eval {
+		function: function.into(),
 		args:     "[]".into(),
 		frame:    Some("child".into()),
 		world:    WebWorld::Page,
 	};
-	profile.command((2, Command::Call(22, named()))).unwrap();
+	profile
+		.command((2, Command::Call(22, named("() => window.first"))))
+		.unwrap();
 	until(
 		profile,
 		events,
 		|e| matches!(e, Event::Answer { call: 22, result: Ok(WebAnswer::Value(Some(text))) } if text == r#""loading""#),
 	);
+	let call = |profile: &mut Profile<'_>, id, op| {
+		profile.command((2, Command::Call(id, op))).unwrap();
+	};
+	let check = |profile: &mut Profile<'_>, id, function, expected: &str| {
+		call(profile, id, named(function));
+		until(profile, events, |e| {
+			let Event::Answer { call, result } = e else {
+				return false;
+			};
+			if call != id {
+				return false;
+			}
+			let WebAnswer::Value(text) = result.unwrap() else {
+				panic!("not a value: {function}")
+			};
+			assert_eq!(text.as_deref(), Some(expected), "{function}");
+			true
+		});
+	};
+	let settings = "() => [navigator.userAgent === 'Changed', matchMedia('print').matches, \
+	                matchMedia('(prefers-color-scheme: dark)').matches]";
+	call(profile, 25, WebCall::Agent(Some("Changed".into())));
+	call(profile, 26, WebCall::Appearance(Some(true)));
+	call(profile, 27, WebCall::Media(Some("print".into())));
+	check(profile, 28, settings, "[true,true,true]");
+	call(profile, 29, WebCall::Agent(None));
+	call(profile, 30, WebCall::Appearance(Some(false)));
+	call(profile, 31, WebCall::Media(None));
+	check(profile, 32, settings, "[false,false,false]");
+
+	call(profile, 33, WebCall::Dialogs(true));
+	profile.command((2, Command::Focus(true))).unwrap();
+	let choose = |profile: &mut Profile<'_>| {
+		check(
+			profile,
+			39,
+			"() => { const i = document.querySelector('input'); i.focus(); return \
+			 document.activeElement === i }",
+			"true",
+		);
+		for kind in ["rawKeyDown", "keyUp"] {
+			profile
+				.command((
+					2,
+					Command::Dispatch(
+						"Input.dispatchKeyEvent",
+						json!({"type":kind,"key":" ","code":"Space","windowsVirtualKeyCode":32}),
+					),
+				))
+				.unwrap();
+		}
+		until(profile, events, |e| {
+			matches!(e, Event::Page(WebPageEvent::Chooser { multiple: true, directories: false }))
+		});
+	};
+	let dir = tempfile::tempdir().unwrap();
+	let file = dir.path().join("child.txt");
+	std::fs::write(&file, "selected").unwrap();
+	choose(profile);
+	call(profile, 34, WebCall::Files(Some(vec![file])));
+	let selection = "() => document.querySelector('input').files[0]?.name";
+	check(profile, 35, selection, r#""child.txt""#);
+	choose(profile);
+	call(profile, 36, WebCall::Files(None));
+	check(profile, 37, selection, r#""child.txt""#);
+	choose(profile);
 	profile
 		.command((2, eval(23, "() => document.querySelector('iframe').remove()")))
 		.unwrap();
 	until(profile, events, |e| matches!(e, Event::Answer { call: 23, result: Ok(_) }));
-	profile.command((2, Command::Call(24, named()))).unwrap();
+	call(profile, 24, named("() => window.first"));
 	until(profile, events, |e| matches!(e, Event::Answer { call: 24, result: Err(_) }));
+	call(profile, 38, WebCall::Files(None));
+	until(profile, events, |e| matches!(e, Event::Answer { call: 38, result: Err(_) }));
 }
 
 #[test]

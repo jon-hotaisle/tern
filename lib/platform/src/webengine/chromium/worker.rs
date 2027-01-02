@@ -373,6 +373,7 @@ struct Pending {
 }
 
 struct Chooser {
+	session:  String,
 	driven:   bool,
 	request:  u64,
 	node:     i64,
@@ -588,12 +589,13 @@ impl Tab {
 				}
 			},
 			Command::Chosen { session, request, paths } => {
-				if session == target.session
-					&& self.chooser.as_ref().is_some_and(|c| c.request == request)
-					&& let Some(chooser) = self.chooser.take()
+				if let Some(chooser) = self
+					.chooser
+					.take_if(|c| c.request == request && c.session == session)
 					&& !paths.is_empty()
 				{
-					cdp.post(
+					cdp.client.post(
+						Some(&session),
 						"DOM.setFileInputFiles",
 						json!({"backendNodeId":chooser.node,"files":paths}),
 					)?;
@@ -626,6 +628,45 @@ impl Tab {
 		self.output.report(Event::History { back, forward });
 	}
 
+	/// Backend node ids only identify an input in the originating renderer.
+	fn chooser_event(
+		&mut self,
+		client: &mut Client,
+		session: &str,
+		method: &str,
+		p: &Value,
+	) -> Result<(), String> {
+		if method == "Page.fileChooserOpened" {
+			#[cfg(feature = "webview-drive")]
+			let driven = self.drive.dialogs;
+			#[cfg(not(feature = "webview-drive"))]
+			let driven = false;
+			if (driven || self.visible)
+				&& let Some(node) = p["backendNodeId"].as_i64()
+				&& let Some(frame) = p["frameId"].as_str()
+			{
+				let request =
+					client.post(Some(session), "DOM.describeNode", json!({"backendNodeId":node}))?;
+				self.chooser = Some(Chooser {
+					session: session.to_owned(),
+					driven,
+					request,
+					node,
+					frame: frame.to_owned(),
+					multiple: p["mode"] == "selectMultiple",
+				});
+			}
+		} else if self.chooser.as_ref().is_some_and(|c| match method {
+			"Page.frameDetached" => p["frameId"] == c.frame,
+			"Page.frameNavigated" => p["frame"]["id"] == c.frame,
+			"Runtime.executionContextsCleared" => c.session == session,
+			_ => false,
+		}) {
+			self.chooser = None;
+		}
+		Ok(())
+	}
+
 	fn event(&mut self, client: &mut Client, method: &str, p: &mut Value) -> Result<(), String> {
 		if method == "Runtime.executionContextsCleared"
 			|| (method == "Runtime.executionContextDestroyed"
@@ -642,13 +683,6 @@ impl Tab {
 		{
 			self.picker = None;
 			self.picker_shot = None;
-		}
-		if self.chooser.as_ref().is_some_and(|c| match method {
-			"Page.frameDetached" => p["frameId"] == c.frame,
-			"Page.frameNavigated" => p["frame"]["id"] == c.frame,
-			_ => false,
-		}) {
-			self.chooser = None;
 		}
 		let Some(target) = self.target.as_ref() else {
 			return Ok(());
@@ -743,25 +777,6 @@ impl Tab {
 							cdp.post("Page.captureScreenshot", json!({"format":"jpeg","quality":94}))?,
 						);
 					}
-				}
-			},
-			"Page.fileChooserOpened" => {
-				#[cfg(feature = "webview-drive")]
-				let driven = self.drive.dialogs;
-				#[cfg(not(feature = "webview-drive"))]
-				let driven = false;
-				if (driven || self.visible)
-					&& let Some(node) = p["backendNodeId"].as_i64()
-					&& let Some(frame) = p["frameId"].as_str()
-				{
-					let request = cdp.post("DOM.describeNode", json!({"backendNodeId":node}))?;
-					self.chooser = Some(Chooser {
-						driven,
-						request,
-						node,
-						frame: frame.to_owned(),
-						multiple: p["mode"] == "selectMultiple",
-					});
 				}
 			},
 			"Page.windowOpen" => {
@@ -1029,8 +1044,13 @@ impl Profile<'_> {
 						.is_some_and(|list| list.iter().step_by(2).any(|a| a == "webkitdirectory"));
 					if chooser.driven {
 						#[cfg(feature = "webview-drive")]
-						if tab.drive.dialogs {
-							tab.drive.hold_chooser(chooser.frame, chooser.node);
+						if tab.drive.dialogs
+							&& tab.drive.hold_chooser(
+								&chooser.session,
+								&target.session,
+								chooser.frame,
+								chooser.node,
+							) {
 							tab.output.report(Event::Page(crate::WebPageEvent::Chooser {
 								multiple: chooser.multiple,
 								directories,
@@ -1038,7 +1058,7 @@ impl Profile<'_> {
 						}
 					} else if tab.visible {
 						tab.output
-							.choose(target.session.clone(), id, chooser.multiple, directories);
+							.choose(chooser.session.clone(), id, chooser.multiple, directories);
 						tab.chooser = Some(chooser);
 					}
 					break;
@@ -1070,6 +1090,15 @@ impl Profile<'_> {
 			#[cfg(feature = "webview-drive")]
 			for tab in self.tabs.values_mut() {
 				tab.drive.retired(id, session);
+				if let Some(c) = &tab.chooser
+					&& tab
+						.target
+						.as_ref()
+						.is_none_or(|target| target.session != c.session)
+					&& !tab.drive.owns(&c.session)
+				{
+					tab.chooser = None;
+				}
 			}
 			if let Some(tab) = self.tabs.values_mut().find(|tab| {
 				tab.target
@@ -1101,14 +1130,15 @@ impl Profile<'_> {
 				return Ok(());
 			}
 			if let Some(tab) = self.tabs.values_mut().find(|t| main(t)) {
+				tab.chooser_event(client, session, method, &params)?;
 				tab.event(client, method, &mut params)?;
 				return Ok(());
 			}
 			#[cfg(feature = "webview-drive")]
-			for tab in self.tabs.values_mut() {
+			if let Some(tab) = self.tabs.values_mut().find(|t| t.drive.owns(session)) {
+				tab.chooser_event(client, session, method, &params)?;
 				if let Some(page) = tab.drive.child_event(session, method, &params) {
 					tab.output.report(Event::Page(page));
-					break;
 				}
 			}
 		} else {
