@@ -467,8 +467,8 @@ pub struct Palette {
 	back:                   Option<Scope>,
 	/// The scope tablist and its tabs, parallel to [`Scope::TABS`].
 	scope_tabs:             TabsHandle,
-	/// The Files scope's walk: its root, and the listing while it runs.
-	walk:                   Option<(PathBuf, crate::browse::Listing)>,
+	/// The Files scope's walk.
+	walk:                   Option<FileWalk>,
 	/// Files the walk found so far (relative to its root).
 	entries:                Vec<crate::browse::Entry>,
 	/// The Search scope's search.
@@ -2563,19 +2563,23 @@ fn ranked(app: &Tern, query: &str) -> Vec<Ranked> {
 /// palette's own, ranked as the palette ranks them.
 pub struct Found {
 	/// What choosing it does.
-	action:      Action,
+	action:                  Action,
 	/// Closing the drawer restores focus before it runs the selected row.
-	size_target: super::zoom::SizeTarget,
+	size_target:             super::zoom::SizeTarget,
 	/// The group it lists under.
-	pub group:   String,
+	pub group:               String,
 	/// Its icon.
-	pub icon:    stencil_icons::AnyIcon,
+	pub icon:                stencil_icons::AnyIcon,
 	/// Its label.
-	pub label:   String,
+	pub label:               String,
 	/// The dim detail after it.
-	pub sub:     String,
+	pub sub:                 String,
 	/// The label's matched characters.
-	pub marks:   Vec<usize>,
+	pub marks:               Vec<usize>,
+	/// The detail's matched characters.
+	pub(super) detail_marks: Vec<usize>,
+	/// Whether this file is listed under Recent.
+	pub(super) recent:       bool,
 }
 
 impl Found {
@@ -2641,11 +2645,13 @@ pub fn find(app: &mut Tern, scope: Scope, query: &str) -> Vec<Found> {
 		.map(|(item, marks, ..)| Found {
 			action: item.action,
 			size_target,
+			recent: scope == Scope::Files && item.group == "Recent",
 			group: shown_group(scope, item.action, item.group),
 			icon: item.icon,
 			label: item.label,
 			sub: item.sub,
-			marks,
+			marks: marks.label,
+			detail_marks: marks.detail,
 		})
 		.collect()
 }
